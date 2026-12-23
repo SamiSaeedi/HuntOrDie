@@ -1,0 +1,39 @@
+
+# Unreal Engine generated files
+Binaries/
+Intermediate/
+Saved/
+DerivedDataCache/
+
+# IDE files
+.vs/
+.idea/
+.vscode/
+
+# Visual Studio generated files
+*.sln
+*.slnx
+*.suo
+*.VC.db
+*.VC.opendb
+*.pdb
+*.ilk
+*.opensdf
+*.sdf
+
+# Build artifacts
+*.obj
+*.o
+*.lib
+*.dll
+*.exe
+*.app
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+*.cache
+
+# Unreal generated data
+*_BuiltData.uasset
