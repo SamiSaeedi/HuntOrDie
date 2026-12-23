@@ -1,39 +1,68 @@
 
-# Unreal Engine generated files
-Binaries/
-Intermediate/
-Saved/
-DerivedDataCache/
-
-# IDE files
+# IDE and Editor
 .vs/
 .idea/
 .vscode/
+.vsconfig
 
 # Visual Studio generated files
 *.sln
 *.slnx
 *.suo
-*.VC.db
-*.VC.opendb
-*.pdb
-*.ilk
 *.opensdf
 *.sdf
+*.VC.db
+*.VC.opendb
 
-# Build artifacts
-*.obj
+# Compiled files
+*.slo
+*.lo
 *.o
-*.lib
+*.obj
+*.gch
+*.pch
+*.so
+*.dylib
 *.dll
+*.mod
+*.lai
+*.la
+*.a
+*.lib
 *.exe
+*.out
 *.app
+*.ipa
+*.pdb
+*.ilk
+*.exp
+*.idb
 
-# Logs and temporary files
+# Unreal Engine generated folders
+Binaries/
+Plugins/**/Binaries/
+Intermediate/
+Plugins/**/Intermediate/
+Saved/
+DerivedDataCache/
+
+# Build output
+Build/*
+!Build/*/
+Build/*/**
+!Build/*/PakBlacklist*.txt
+!Build/**/*.ico
+
+# Generated Unreal files
+*_BuiltData.uasset
+
+# Temporary files and logs
 *.log
 *.tmp
 *.bak
 *.cache
 
-# Unreal generated data
-*_BuiltData.uasset
+# Optional heavy source assets
+# Uncomment only if these folders are not required.
+# Content/OptionalHeavyAssets/
+# Content/RawAssets/
