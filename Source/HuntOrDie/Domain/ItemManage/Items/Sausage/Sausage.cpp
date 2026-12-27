@@ -7,6 +7,53 @@
 ASausage::ASausage()
 {
 	PrimaryActorTick.bCanEverTick = false;
+
+	SetIdleMotionEnabled(false);
+	EnableSausagePhysics();
+}
+
+void ASausage::BeginPlay()
+{
+	Super::BeginPlay();
+
+	SetIdleMotionEnabled(false);
+	if (!bIsEquipped)
+	{
+		EnableSausagePhysics();
+	}
+}
+
+void ASausage::ApplyEquippedState()
+{
+	if (ItemMesh != nullptr)
+	{
+		ItemMesh->SetSimulatePhysics(false);
+		ItemMesh->SetEnableGravity(false);
+	}
+
+	Super::ApplyEquippedState();
+}
+
+void ASausage::ApplyUnequippedState()
+{
+	Super::ApplyUnequippedState();
+	SetIdleMotionEnabled(false);
+	EnableSausagePhysics();
+}
+
+void ASausage::EnableSausagePhysics()
+{
+	if (ItemMesh == nullptr)
+	{
+		return;
+	}
+
+	ItemMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	ItemMesh->SetCollisionObjectType(ECC_PhysicsBody);
+	ItemMesh->SetCollisionResponseToAllChannels(ECR_Block);
+	ItemMesh->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+	ItemMesh->SetEnableGravity(true);
+	ItemMesh->SetSimulatePhysics(true);
 }
 
 void ASausage::OnConstruction(const FTransform& Transform)

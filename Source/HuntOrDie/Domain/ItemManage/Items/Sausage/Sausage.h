@@ -18,8 +18,16 @@ class HUNTORDIE_API ASausage : public APickupable
 public:
 	ASausage();
 
+	virtual void BeginPlay() override;
 	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+protected:
+	virtual void ApplyEquippedState() override;
+	virtual void ApplyUnequippedState() override;
+
+private:
+	void EnableSausagePhysics();
 
 	/** Attaches this item to TargetMesh at SocketName (defaults to AttachSocketName). Server-authoritative. */
 	UFUNCTION(BlueprintCallable, Category = "Attachment")
