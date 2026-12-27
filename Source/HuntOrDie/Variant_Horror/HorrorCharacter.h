@@ -27,10 +27,6 @@ class HUNTORDIE_API AHorrorCharacter : public AHuntOrDieCharacter
 	
 protected:
 
-	/** Fire weapon input action */
-	UPROPERTY(EditAnywhere, Category ="Input")
-	UInputAction* SprintAction;
-
 	/** If true, we're sprinting */
 	bool bSprinting = false;
 

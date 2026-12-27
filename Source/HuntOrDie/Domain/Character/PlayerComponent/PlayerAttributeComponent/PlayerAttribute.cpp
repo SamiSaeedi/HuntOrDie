@@ -35,7 +35,12 @@ void UPlayerAttribute::TakeDamage(float Amount)
 		return;
 	}
 
-	Health = FMath::Clamp(Health - Amount, 0.f, MaxHealth);
+	const float NewHealth = FMath::Clamp(Health - Amount, 0.f, MaxHealth);
+	if (!FMath::IsNearlyEqual(NewHealth, Health))
+	{
+		Health = NewHealth;
+		OnHealthChanged.Broadcast(Health, MaxHealth);
+	}
 }
 
 void UPlayerAttribute::Heal(float Amount)
@@ -45,7 +50,12 @@ void UPlayerAttribute::Heal(float Amount)
 		return;
 	}
 
-	Health = FMath::Clamp(Health + Amount, 0.f, MaxHealth);
+	const float NewHealth = FMath::Clamp(Health + Amount, 0.f, MaxHealth);
+	if (!FMath::IsNearlyEqual(NewHealth, Health))
+	{
+		Health = NewHealth;
+		OnHealthChanged.Broadcast(Health, MaxHealth);
+	}
 }
 
 void UPlayerAttribute::UpdateStamina(float DeltaTime)
@@ -82,17 +92,24 @@ void UPlayerAttribute::RestoreStamina(float Amount)
 		return;
 	}
 
-	Stamina = FMath::Clamp(Stamina + Amount, 0.f, MaxStamina);
+	const float NewStamina = FMath::Clamp(Stamina + Amount, 0.f, MaxStamina);
+	if (!FMath::IsNearlyEqual(NewStamina, Stamina))
+	{
+		Stamina = NewStamina;
+		OnStaminaChanged.Broadcast(Stamina, MaxStamina);
+	}
 }
 
 void UPlayerAttribute::OnRep_Health(float OldHealth)
 {
 	UE_LOG(LogTemp, Verbose, TEXT("PlayerAttribute health replicated: %f -> %f"), OldHealth, Health);
+	OnHealthChanged.Broadcast(Health, MaxHealth);
 }
 
 void UPlayerAttribute::OnRep_Stamina(float OldStamina)
 {
 	UE_LOG(LogTemp, Verbose, TEXT("PlayerAttribute stamina replicated: %f -> %f"), OldStamina, Stamina);
+	OnStaminaChanged.Broadcast(Stamina, MaxStamina);
 }
 
 bool UPlayerAttribute::HasServerAuthority() const
@@ -103,10 +120,20 @@ bool UPlayerAttribute::HasServerAuthority() const
 
 void UPlayerAttribute::ConsumeStamina(float DeltaTime)
 {
-	Stamina = FMath::Max(0.f, Stamina - StaminaDrainRate * DeltaTime);
+	const float NewStamina = FMath::Max(0.f, Stamina - StaminaDrainRate * DeltaTime);
+	if (!FMath::IsNearlyEqual(NewStamina, Stamina))
+	{
+		Stamina = NewStamina;
+		OnStaminaChanged.Broadcast(Stamina, MaxStamina);
+	}
 }
 
 void UPlayerAttribute::RegenerateStamina(float DeltaTime)
 {
-	Stamina = FMath::Min(MaxStamina, Stamina + StaminaRegenRate * DeltaTime);
+	const float NewStamina = FMath::Min(MaxStamina, Stamina + StaminaRegenRate * DeltaTime);
+	if (!FMath::IsNearlyEqual(NewStamina, Stamina))
+	{
+		Stamina = NewStamina;
+		OnStaminaChanged.Broadcast(Stamina, MaxStamina);
+	}
 }

@@ -4,6 +4,9 @@
 #include "Components/ActorComponent.h"
 #include "PlayerAttribute.generated.h"
 
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnHealthChanged, float, CurrentHealth, float, MaxHealth);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnStaminaChanged, float, CurrentStamina, float, MaxStamina);
+
 /**
  * Server-authoritative component that manages the player's health and stamina attributes.
  */
@@ -51,6 +54,14 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Attributes|Stamina")
 	bool IsSprinting() const { return bIsSprinting; }
+
+	/** Broadcast on server and clients whenever Health changes. */
+	UPROPERTY(BlueprintAssignable, Category = "Attributes|Events")
+	FOnHealthChanged OnHealthChanged;
+
+	/** Broadcast on server and clients whenever Stamina changes. */
+	UPROPERTY(BlueprintAssignable, Category = "Attributes|Events")
+	FOnStaminaChanged OnStaminaChanged;
 
 protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_Health, Category = "Attributes|Health")
