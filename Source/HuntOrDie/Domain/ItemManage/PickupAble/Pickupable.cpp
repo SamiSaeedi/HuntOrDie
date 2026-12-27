@@ -11,10 +11,13 @@ APickupable::APickupable()
 {
 	PrimaryActorTick.bCanEverTick = false;
 	bReplicates = true;
+	bAlwaysRelevant = true;
 	SetReplicateMovement(true);
+	SetNetUpdateFrequency(60.f);
 
 	ItemMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ItemMesh"));
 	SetRootComponent(ItemMesh);
+	ItemMesh->SetIsReplicated(true);
 	ItemMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
 	InteractionSphere = CreateDefaultSubobject<USphereComponent>(TEXT("InteractionSphere"));
@@ -37,9 +40,13 @@ void APickupable::BeginPlay()
 {
 	Super::BeginPlay();
 
-	if (bIsEquipped)
+	if (bIsEquipped || bIsDropped)
 	{
-		ApplyEquippedState();
+		ApplyItemPhysicsState();
+	}
+	else
+	{
+		SetIdleMotionEnabled(bIdleMotionEnabled);
 	}
 }
 
@@ -56,6 +63,8 @@ void APickupable::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifet
 	DOREPLIFETIME(APickupable, ItemData);
 	DOREPLIFETIME(APickupable, Quantity);
 	DOREPLIFETIME(APickupable, bIsEquipped);
+	DOREPLIFETIME(APickupable, bIsDropped);
+	DOREPLIFETIME(APickupable, bIdleMotionEnabled);
 }
 
 int32 APickupable::TryPickup(AActor* PickingUpActor)
@@ -103,24 +112,96 @@ void APickupable::SetEquippedState(bool bNewEquipped)
 	bIsEquipped = bNewEquipped;
 	if (bIsEquipped)
 	{
-		ApplyEquippedState();
+		bIsDropped = false;
 	}
-	else
+
+	ApplyItemPhysicsState();
+	ForceNetUpdate();
+}
+
+void APickupable::SetDroppedState(bool bNewDropped)
+{
+	if (!HasAuthority())
 	{
-		ApplyUnequippedState();
+		return;
 	}
+
+	bIsDropped = bNewDropped;
+	if (bIsDropped)
+	{
+		bIsEquipped = false;
+		bIdleMotionEnabled = false;
+	}
+
+	ApplyItemPhysicsState();
+	ForceNetUpdate();
 }
 
 void APickupable::OnRep_IsEquipped(bool bOldIsEquipped)
 {
+	ApplyItemPhysicsState();
+}
+
+void APickupable::OnRep_ItemState()
+{
+	ApplyItemPhysicsState();
+}
+
+void APickupable::OnRep_IdleMotionEnabled()
+{
+	SetIdleMotionEnabled(bIdleMotionEnabled && !bIsEquipped && !bIsDropped);
+}
+
+void APickupable::ApplyItemPhysicsState()
+{
+	if (bIsEquipped || bIsDropped)
+	{
+		SetIdleMotionEnabled(false);
+	}
+
 	if (bIsEquipped)
 	{
 		ApplyEquippedState();
+		return;
 	}
-	else if (bOldIsEquipped)
+
+	if (bIsDropped)
 	{
-		ApplyUnequippedState();
+		DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+		SetReplicateMovement(true);
+		SetActorEnableCollision(true);
+		SetWorldPickupCollisionEnabled(true);
+		SetIdleMotionEnabled(false);
+
+		if (ItemMesh != nullptr)
+		{
+			if (HasAuthority())
+			{
+				ItemMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+				ItemMesh->SetCollisionObjectType(ECC_PhysicsBody);
+				ItemMesh->SetCollisionResponseToAllChannels(ECR_Block);
+				ItemMesh->SetCollisionResponseToChannel(ECC_WorldStatic, ECR_Block);
+				ItemMesh->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Block);
+				ItemMesh->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+				ItemMesh->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+				ItemMesh->SetGenerateOverlapEvents(true);
+				ItemMesh->SetEnableGravity(true);
+				ItemMesh->SetSimulatePhysics(true);
+			}
+			else
+			{
+				ItemMesh->SetSimulatePhysics(false);
+				ItemMesh->SetEnableGravity(false);
+				ItemMesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+				ItemMesh->SetCollisionResponseToAllChannels(ECR_Ignore);
+				ItemMesh->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+				ItemMesh->SetGenerateOverlapEvents(false);
+			}
+		}
+		return;
 	}
+
+	ApplyUnequippedState();
 }
 
 void APickupable::ApplyEquippedState()
@@ -131,6 +212,8 @@ void APickupable::ApplyEquippedState()
 
 	if (ItemMesh != nullptr)
 	{
+		ItemMesh->SetSimulatePhysics(false);
+		ItemMesh->SetEnableGravity(false);
 		ItemMesh->SetVisibility(true, true);
 	}
 }
@@ -139,7 +222,7 @@ void APickupable::ApplyUnequippedState()
 {
 	SetActorEnableCollision(true);
 	SetWorldPickupCollisionEnabled(true);
-	SetIdleMotionEnabled(true);
+	SetIdleMotionEnabled(bIdleMotionEnabled);
 }
 
 void APickupable::OnRep_ItemData()
@@ -174,6 +257,11 @@ void APickupable::SetWorldPickupCollisionEnabled(bool bEnabled)
 
 void APickupable::SetIdleMotionEnabled(bool bEnabled)
 {
+	if (HasAuthority())
+	{
+		bIdleMotionEnabled = bEnabled;
+	}
+
 	if (RotatingMovement != nullptr)
 	{
 		if (bEnabled)

@@ -12,6 +12,7 @@ class USkeletalMeshComponent;
 class UCameraComponent;
 class UInputAction;
 class UInventoryComponent;
+class UPlayerAttribute;
 class UItemDataAsset;
 class APickupable;
 struct FInputActionValue;
@@ -40,6 +41,10 @@ class AHuntOrDieCharacter : public ACharacter
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UInventoryComponent> InventoryComponent;
 
+	/** Replicated player attributes (health & stamina) */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UPlayerAttribute> PlayerAttribute;
+
 protected:
 
 	/** Jump Input Action */
@@ -66,6 +71,10 @@ protected:
 	UPROPERTY(EditAnywhere, Category ="Input")
 	TObjectPtr<UInputAction> UseItemAction;
 
+	/** Sprint Input Action (LeftShift) */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category ="Input")
+	TObjectPtr<UInputAction> SprintAction;
+
 	/** Hotbar Slot 1-5 Input Actions */
 	UPROPERTY(EditAnywhere, Category ="Input")
 	TObjectPtr<UInputAction> SelectSlot1Action;
@@ -84,6 +93,18 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category ="Interaction", meta = (ClampMin = "50.0"))
 	float InteractTraceDistance = 300.f;
+
+	/** Speed added to MaxWalkSpeed while sprinting */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category ="Movement", meta = (ClampMin = "0.0"))
+	float SprintSpeedBoost = 300.f;
+
+	/** Cached base MaxWalkSpeed from BeginPlay */
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category ="Movement")
+	float DefaultWalkSpeed = 500.f;
+
+	/** Replicated sprint state */
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_IsSprinting, Category ="Movement")
+	bool bIsSprinting = false;
 
 	/**
 	 * Fixed Hotbar Slot Layout (0-based indices 0..4):
@@ -109,7 +130,7 @@ protected:
 	bool bCurrentHeldConsumed = false;
 
 	/** Spawned actor currently attached to the character's hand. */
-	UPROPERTY(VisibleInstanceOnly, Replicated, BlueprintReadOnly, Category ="Inventory|Held")
+	UPROPERTY(VisibleInstanceOnly, ReplicatedUsing = OnRep_CurrentHeldActor, BlueprintReadOnly, Category ="Inventory|Held")
 	TObjectPtr<AActor> CurrentHeldActor = nullptr;
 	
 public:
@@ -147,6 +168,23 @@ protected:
 	UFUNCTION(BlueprintCallable, Category="Inventory")
 	virtual void DoUseItem();
 
+	/** Starts sprinting when SprintAction begins */
+	UFUNCTION(BlueprintCallable, Category="Movement")
+	virtual void StartSprint();
+
+	/** Stops sprinting when SprintAction completes or is canceled */
+	UFUNCTION(BlueprintCallable, Category="Movement")
+	virtual void StopSprint();
+
+	UFUNCTION(Server, Reliable)
+	void ServerSetSprinting(bool bNewSprinting);
+
+	UFUNCTION()
+	void OnRep_IsSprinting();
+
+	UFUNCTION()
+	void OnRep_CurrentHeldActor();
+
 	/**
 	 * Selects one of the 5 hotbar slots (0-based index 0..4):
 	 * 0: Weapon 1 | 1: Weapon 2 | 2: Delester | 3: Meat | 4: Sausage
@@ -158,15 +196,24 @@ protected:
 	void ServerSelectHotbarSlot(int32 SlotIndex);
 
 	UFUNCTION(Server, Reliable)
+	void ServerUseItem(int32 SlotIndex);
+
+	UFUNCTION(Server, Reliable)
 	void ServerTryPickup(APickupable* TargetPickup);
 
 private:
 	void HandleSelectHotbarSlotServer(int32 ClampedIndex);
+	void HandleUseItemServer(int32 ClampedIndex);
+	void HandleSetSprintingServer(bool bNewSprinting);
+	void ApplySprintSpeed(bool bShouldSprint);
+	void AttachHeldActorForPerspective(AActor* ActorToAttach);
 	void UnequipCurrentHeldItemServer();
 	void SpawnAndAttachHeldItem(UItemDataAsset* ItemData);
 
 protected:
 
+	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaTime) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	/** Set up input action bindings */
@@ -184,6 +231,10 @@ public:
 	/** Returns player inventory component **/
 	UFUNCTION(BlueprintPure, Category="Inventory")
 	UInventoryComponent* GetInventoryComponent() const { return InventoryComponent; }
+
+	/** Returns player attribute component **/
+	UFUNCTION(BlueprintPure, Category="Attributes")
+	UPlayerAttribute* GetPlayerAttribute() const { return PlayerAttribute; }
 
 	/** Returns currently selected hotbar slot index (0..4) **/
 	UFUNCTION(BlueprintPure, Category="Inventory")

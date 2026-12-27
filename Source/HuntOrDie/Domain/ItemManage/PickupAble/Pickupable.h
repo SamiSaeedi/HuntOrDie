@@ -59,9 +59,24 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Pickup")
 	bool IsEquipped() const { return bIsEquipped; }
 
+	UFUNCTION(BlueprintPure, Category = "Pickup")
+	bool IsDropped() const { return bIsDropped; }
+
 	/** Server-authoritative toggle between world pickup and held equipped states. */
 	UFUNCTION(BlueprintCallable, Category = "Pickup")
 	void SetEquippedState(bool bNewEquipped);
+
+	/** Server-authoritative toggle for physics-dropped world state. */
+	UFUNCTION(BlueprintCallable, Category = "Pickup")
+	void SetDroppedState(bool bNewDropped);
+
+	/** Applies physics, collision, attachment, and idle-motion state for both server and clients. */
+	UFUNCTION(BlueprintCallable, Category = "Pickup")
+	void ApplyItemPhysicsState();
+
+	/** Toggles built-in idle rotation and vertical ping-pong bobbing (replicated when called on server). */
+	UFUNCTION(BlueprintCallable, Category = "Pickup")
+	void SetIdleMotionEnabled(bool bEnabled);
 
 	/** Broadcast on the server when any quantity of this pickup is taken. */
 	UPROPERTY(BlueprintAssignable, Category = "Pickup|Events")
@@ -89,6 +104,12 @@ protected:
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_IsEquipped, Category = "Pickup")
 	bool bIsEquipped = false;
 
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_ItemState, Category = "Pickup")
+	bool bIsDropped = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_IdleMotionEnabled, Category = "Pickup")
+	bool bIdleMotionEnabled = true;
+
 	UFUNCTION()
 	virtual void OnRep_ItemData();
 
@@ -98,6 +119,12 @@ protected:
 	UFUNCTION()
 	virtual void OnRep_IsEquipped(bool bOldIsEquipped);
 
+	UFUNCTION()
+	virtual void OnRep_ItemState();
+
+	UFUNCTION()
+	virtual void OnRep_IdleMotionEnabled();
+
 	/** Applies held/equipped state (disables collision and idle motion). */
 	virtual void ApplyEquippedState();
 
@@ -106,9 +133,6 @@ protected:
 
 	/** Toggles world pickup collision on the mesh and interaction sphere. */
 	void SetWorldPickupCollisionEnabled(bool bEnabled);
-
-	/** Toggles built-in idle rotation and vertical ping-pong bobbing. */
-	void SetIdleMotionEnabled(bool bEnabled);
 
 	/** Updates the static mesh from ItemData->WorldMesh when available. */
 	void SyncVisualFromItemData();

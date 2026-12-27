@@ -2,6 +2,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Domain/Character/PlayerComponent/InventoryComponent/InventoryComponent.h"
 #include "Domain/Character/PlayerComponent/PlayerAttributeComponent/PlayerAttribute.h"
+#include "Domain/ItemManage/ItemData/Data/ItemDataAsset.h"
 #include "Engine/StaticMesh.h"
 #include "Net/UnrealNetwork.h"
 
@@ -47,24 +48,24 @@ bool AEnergyDrink::Consume(AActor* Consumer)
 		return false;
 	}
 
-	UPlayerAttribute* Attributes = TargetConsumer->FindComponentByClass<UPlayerAttribute>();
-	if (Attributes == nullptr)
+	if (UPlayerAttribute* Attributes = TargetConsumer->FindComponentByClass<UPlayerAttribute>())
 	{
-		return false;
-	}
+		if (StaminaRestoreAmount > 0.f)
+		{
+			Attributes->RestoreStamina(StaminaRestoreAmount);
+		}
 
-	if (StaminaRestoreAmount > 0.f)
-	{
-		Attributes->RestoreStamina(StaminaRestoreAmount);
-	}
-
-	if (HealthRestoreAmount > 0.f)
-	{
-		Attributes->Heal(HealthRestoreAmount);
+		if (HealthRestoreAmount > 0.f)
+		{
+			Attributes->Heal(HealthRestoreAmount);
+		}
 	}
 
 	OnConsumed.Broadcast(TargetConsumer);
-	RemoveFromConsumerInventory(TargetConsumer);
+	if (ItemData == nullptr || !ItemData->bDeductQuantityOnEquip)
+	{
+		RemoveFromConsumerInventory(TargetConsumer);
+	}
 
 	if (IsEquipped())
 	{

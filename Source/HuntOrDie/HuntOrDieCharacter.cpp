@@ -6,8 +6,11 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Domain/Character/PlayerComponent/InventoryComponent/InventoryComponent.h"
+#include "Domain/Character/PlayerComponent/PlayerAttributeComponent/PlayerAttribute.h"
 #include "Domain/ItemManage/EquipItem/EquipItem.h"
 #include "Domain/ItemManage/ItemData/Data/ItemDataAsset.h"
+#include "Domain/ItemManage/Items/EnergyDrink/EnergyDrink.h"
+#include "Domain/ItemManage/Items/RawMeat/RawMeat.h"
 #include "Domain/ItemManage/PickupAble/Pickupable.h"
 #include "Engine/World.h"
 #include "EnhancedInputComponent.h"
@@ -18,6 +21,8 @@
 
 AHuntOrDieCharacter::AHuntOrDieCharacter()
 {
+	PrimaryActorTick.bCanEverTick = true;
+
 	// Set size for collision capsule
 	GetCapsuleComponent()->InitCapsuleSize(55.f, 96.0f);
 	
@@ -50,6 +55,47 @@ AHuntOrDieCharacter::AHuntOrDieCharacter()
 	GetCharacterMovement()->AirControl = 0.5f;
 
 	InventoryComponent = CreateDefaultSubobject<UInventoryComponent>(TEXT("InventoryComponent"));
+	PlayerAttribute = CreateDefaultSubobject<UPlayerAttribute>(TEXT("PlayerAttribute"));
+}
+
+void AHuntOrDieCharacter::BeginPlay()
+{
+	Super::BeginPlay();
+
+	if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
+	{
+		DefaultWalkSpeed = MoveComp->MaxWalkSpeed;
+	}
+}
+
+void AHuntOrDieCharacter::Tick(float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+
+	if (!HasAuthority() || PlayerAttribute == nullptr)
+	{
+		return;
+	}
+
+	if (bIsSprinting)
+	{
+		const bool bIsMoving = GetVelocity().SizeSquared2D() > 1.f;
+		if (bIsMoving)
+		{
+			PlayerAttribute->SetSprinting(true);
+			PlayerAttribute->UpdateStamina(DeltaTime);
+
+			if (PlayerAttribute->GetStamina() <= 0.f)
+			{
+				HandleSetSprintingServer(false);
+			}
+		}
+	}
+	else
+	{
+		PlayerAttribute->SetSprinting(false);
+		PlayerAttribute->UpdateStamina(DeltaTime);
+	}
 }
 
 void AHuntOrDieCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -57,6 +103,7 @@ void AHuntOrDieCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
 	DOREPLIFETIME(AHuntOrDieCharacter, CurrentHeldActor);
+	DOREPLIFETIME(AHuntOrDieCharacter, bIsSprinting);
 }
 
 void AHuntOrDieCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -83,6 +130,12 @@ void AHuntOrDieCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 		if (UseItemAction != nullptr)
 		{
 			EnhancedInputComponent->BindAction(UseItemAction, ETriggerEvent::Started, this, &AHuntOrDieCharacter::DoUseItem);
+		}
+		if (SprintAction != nullptr)
+		{
+			EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Started, this, &AHuntOrDieCharacter::StartSprint);
+			EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Completed, this, &AHuntOrDieCharacter::StopSprint);
+			EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Canceled, this, &AHuntOrDieCharacter::StopSprint);
 		}
 
 		const TObjectPtr<UInputAction> SlotActions[5] = {
@@ -184,6 +237,174 @@ void AHuntOrDieCharacter::DoInteract()
 void AHuntOrDieCharacter::DoUseItem()
 {
 	OnUseItemTriggered.Broadcast(ActiveHotbarSlotIndex);
+
+	if (HasAuthority())
+	{
+		HandleUseItemServer(ActiveHotbarSlotIndex);
+	}
+	else
+	{
+		ServerUseItem(ActiveHotbarSlotIndex);
+	}
+}
+
+void AHuntOrDieCharacter::StartSprint()
+{
+	if (PlayerAttribute == nullptr || PlayerAttribute->GetStamina() <= 0.f)
+	{
+		return;
+	}
+
+	ApplySprintSpeed(true);
+
+	if (HasAuthority())
+	{
+		HandleSetSprintingServer(true);
+	}
+	else
+	{
+		ServerSetSprinting(true);
+	}
+}
+
+void AHuntOrDieCharacter::StopSprint()
+{
+	ApplySprintSpeed(false);
+
+	if (HasAuthority())
+	{
+		HandleSetSprintingServer(false);
+	}
+	else
+	{
+		ServerSetSprinting(false);
+	}
+}
+
+void AHuntOrDieCharacter::ServerSetSprinting_Implementation(bool bNewSprinting)
+{
+	HandleSetSprintingServer(bNewSprinting);
+}
+
+void AHuntOrDieCharacter::HandleSetSprintingServer(bool bNewSprinting)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	const bool bCanSprint = bNewSprinting && PlayerAttribute != nullptr && PlayerAttribute->GetStamina() > 0.f;
+	bIsSprinting = bCanSprint;
+	ApplySprintSpeed(bIsSprinting);
+
+	if (PlayerAttribute != nullptr)
+	{
+		PlayerAttribute->SetSprinting(bIsSprinting);
+	}
+}
+
+void AHuntOrDieCharacter::OnRep_IsSprinting()
+{
+	ApplySprintSpeed(bIsSprinting);
+}
+
+void AHuntOrDieCharacter::ApplySprintSpeed(bool bShouldSprint)
+{
+	if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
+	{
+		MoveComp->MaxWalkSpeed = bShouldSprint ? (DefaultWalkSpeed + SprintSpeedBoost) : DefaultWalkSpeed;
+	}
+}
+
+void AHuntOrDieCharacter::ServerUseItem_Implementation(int32 SlotIndex)
+{
+	const int32 ClampedIndex = FMath::Clamp(SlotIndex, 0, 4);
+	ActiveHotbarSlotIndex = ClampedIndex;
+	HandleUseItemServer(ClampedIndex);
+}
+
+void AHuntOrDieCharacter::HandleUseItemServer(int32 ClampedIndex)
+{
+	if (!HasAuthority() || !IsValid(CurrentHeldActor) || CurrentHeldSlotIndex == INDEX_NONE)
+	{
+		return;
+	}
+
+	// If the currently held item was already deducted from its slot on equip,
+	// consuming it now uses that held unit without double-deducting.
+	if (CurrentHeldItemData != nullptr && CurrentHeldItemData->bDeductQuantityOnEquip)
+	{
+		bCurrentHeldConsumed = true;
+
+		if (ARawMeat* DroppedMeat = Cast<ARawMeat>(CurrentHeldActor))
+		{
+			DroppedMeat->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+			DroppedMeat->SetOwner(nullptr);
+			DroppedMeat->SetLifeSpan(0.f);
+			DroppedMeat->SetReplicateMovement(true);
+
+			if (FirstPersonCameraComponent != nullptr)
+			{
+				const FVector DropLocation = FirstPersonCameraComponent->GetComponentLocation() + FirstPersonCameraComponent->GetForwardVector() * 100.f;
+				DroppedMeat->SetActorLocation(DropLocation, false, nullptr, ETeleportType::TeleportPhysics);
+			}
+
+			if (UStaticMeshComponent* MeshComp = DroppedMeat->GetItemMesh())
+			{
+				MeshComp->IgnoreActorWhenMoving(this, true);
+			}
+
+			DroppedMeat->SetDroppedState(true);
+		}
+		else if (AEnergyDrink* Drink = Cast<AEnergyDrink>(CurrentHeldActor))
+		{
+			Drink->Consume(this);
+		}
+		else if (CurrentHeldActor != nullptr)
+		{
+			if (AEquipItem* EquipItem = Cast<AEquipItem>(CurrentHeldActor))
+			{
+				EquipItem->Unequip(true);
+			}
+			CurrentHeldActor->Destroy();
+		}
+
+		CurrentHeldActor = nullptr;
+		CurrentHeldItemData = nullptr;
+		CurrentHeldSlotIndex = INDEX_NONE;
+		return;
+	}
+
+	if (InventoryComponent == nullptr)
+	{
+		return;
+	}
+
+	const TArray<FInventorySlot>& Slots = InventoryComponent->GetSlots();
+	if (!Slots.IsValidIndex(ClampedIndex) || Slots[ClampedIndex].IsEmpty())
+	{
+		return;
+	}
+
+	if (!InventoryComponent->DeductFromSlot(ClampedIndex, 1))
+	{
+		return;
+	}
+
+	// If the slot is now empty and an actor was still held (e.g. bDeductQuantityOnEquip == false),
+	// unequip and destroy the held actor.
+	if (Slots[ClampedIndex].IsEmpty() && CurrentHeldActor != nullptr)
+	{
+		if (AEquipItem* EquipItem = Cast<AEquipItem>(CurrentHeldActor))
+		{
+			EquipItem->Unequip(true);
+		}
+		CurrentHeldActor->Destroy();
+		CurrentHeldActor = nullptr;
+		CurrentHeldItemData = nullptr;
+		CurrentHeldSlotIndex = INDEX_NONE;
+		bCurrentHeldConsumed = false;
+	}
 }
 
 void AHuntOrDieCharacter::SelectHotbarSlot(int32 SlotIndex)
@@ -298,7 +519,8 @@ void AHuntOrDieCharacter::SpawnAndAttachHeldItem(UItemDataAsset* ItemData)
 
 	if (AEquipItem* EquipItem = Cast<AEquipItem>(SpawnedActor))
 	{
-		EquipItem->Equip(this, FirstPersonMesh, NAME_None);
+		USceneComponent* InitialTarget = IsLocallyControlled() ? Cast<USceneComponent>(FirstPersonMesh) : Cast<USceneComponent>(GetMesh());
+		EquipItem->Equip(this, InitialTarget, NAME_None);
 	}
 	else
 	{
@@ -310,11 +532,62 @@ void AHuntOrDieCharacter::SpawnAndAttachHeldItem(UItemDataAsset* ItemData)
 		{
 			SpawnedActor->SetActorEnableCollision(false);
 		}
+	}
 
-		if (FirstPersonMesh != nullptr)
+	AttachHeldActorForPerspective(SpawnedActor);
+}
+
+void AHuntOrDieCharacter::OnRep_CurrentHeldActor()
+{
+	if (IsValid(CurrentHeldActor))
+	{
+		AttachHeldActorForPerspective(CurrentHeldActor);
+	}
+}
+
+void AHuntOrDieCharacter::AttachHeldActorForPerspective(AActor* ActorToAttach)
+{
+	if (!IsValid(ActorToAttach))
+	{
+		return;
+	}
+
+	USkeletalMeshComponent* TargetMesh = nullptr;
+	FName TargetSocket = NAME_None;
+
+	if (IsLocallyControlled())
+	{
+		TargetMesh = FirstPersonMesh;
+		TargetSocket = FName(TEXT("HandGrip_R"));
+	}
+	else
+	{
+		TargetMesh = GetMesh();
+		if (TargetMesh != nullptr)
 		{
-			SpawnedActor->AttachToComponent(FirstPersonMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, FName(TEXT("HandGrip_R")));
+			if (TargetMesh->DoesSocketExist(FName(TEXT("HandGrip_R"))))
+			{
+				TargetSocket = FName(TEXT("HandGrip_R"));
+			}
+			else if (TargetMesh->DoesSocketExist(FName(TEXT("hand_r"))))
+			{
+				TargetSocket = FName(TEXT("hand_r"));
+			}
 		}
+	}
+
+	if (APickupable* Pickup = Cast<APickupable>(ActorToAttach))
+	{
+		if (UStaticMeshComponent* MeshComp = Pickup->GetItemMesh())
+		{
+			MeshComp->SetOnlyOwnerSee(false);
+			MeshComp->SetOwnerNoSee(false);
+		}
+	}
+
+	if (TargetMesh != nullptr)
+	{
+		ActorToAttach->AttachToComponent(TargetMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, TargetSocket);
 	}
 }
 
