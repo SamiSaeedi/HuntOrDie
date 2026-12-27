@@ -2,16 +2,21 @@
 
 #include "HuntOrDieCharacter.h"
 #include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Domain/Character/PlayerComponent/InventoryComponent/InventoryComponent.h"
 #include "Domain/Character/PlayerComponent/PlayerAttributeComponent/PlayerAttribute.h"
+#include "Domain/Character/PlayerComponent/PlayerCombatComponent/PlayerCombatComponent.h"
+#include "Domain/Global/SausageDeliveryBasket/SausageDeliveryBasket.h"
 #include "Domain/ItemManage/EquipItem/EquipItem.h"
 #include "Domain/ItemManage/ItemData/Data/ItemDataAsset.h"
 #include "Domain/ItemManage/Items/EnergyDrink/EnergyDrink.h"
 #include "Domain/ItemManage/Items/RawMeat/RawMeat.h"
+#include "Domain/ItemManage/Items/Sausage/Sausage.h"
 #include "Domain/ItemManage/PickupAble/Pickupable.h"
+#include "Domain/ItemManage/Weapons/Weapon.h"
 #include "Engine/World.h"
 #include "EnhancedInputComponent.h"
 #include "InputActionValue.h"
@@ -29,10 +34,23 @@ AHuntOrDieCharacter::AHuntOrDieCharacter()
 	// Create the first person mesh that will be viewed only by this character's owner
 	FirstPersonMesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("First Person Mesh"));
 
+	static ConstructorHelpers::FObjectFinder<UAnimMontage> FireMontageFinder(TEXT("/Game/Domain/Animations/Rifle/AM_Rifle_Fire.AM_Rifle_Fire"));
+	if (FireMontageFinder.Succeeded())
+	{
+		RifleFireMontage = FireMontageFinder.Object;
+	}
+
+	static ConstructorHelpers::FObjectFinder<UAnimMontage> ReloadMontageFinder(TEXT("/Game/Domain/Animations/Rifle/AM_Rifle_Reload.AM_Rifle_Reload"));
+	if (ReloadMontageFinder.Succeeded())
+	{
+		RifleReloadMontage = ReloadMontageFinder.Object;
+	}
+
 	FirstPersonMesh->SetupAttachment(GetMesh());
 	FirstPersonMesh->SetOnlyOwnerSee(true);
 	FirstPersonMesh->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::FirstPerson;
 	FirstPersonMesh->SetCollisionProfileName(FName("NoCollision"));
+	FirstPersonMesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 
 	// Create the Camera Component	
 	FirstPersonCameraComponent = CreateDefaultSubobject<UCameraComponent>(TEXT("First Person Camera"));
@@ -47,6 +65,7 @@ AHuntOrDieCharacter::AHuntOrDieCharacter()
 	// configure the character comps
 	GetMesh()->SetOwnerNoSee(true);
 	GetMesh()->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::WorldSpaceRepresentation;
+	GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 
 	GetCapsuleComponent()->SetCapsuleSize(34.0f, 96.0f);
 
@@ -56,6 +75,7 @@ AHuntOrDieCharacter::AHuntOrDieCharacter()
 
 	InventoryComponent = CreateDefaultSubobject<UInventoryComponent>(TEXT("InventoryComponent"));
 	PlayerAttribute = CreateDefaultSubobject<UPlayerAttribute>(TEXT("PlayerAttribute"));
+	PlayerCombatComponent = CreateDefaultSubobject<UPlayerCombatComponent>(TEXT("PlayerCombatComponent"));
 }
 
 void AHuntOrDieCharacter::BeginPlay()
@@ -65,6 +85,11 @@ void AHuntOrDieCharacter::BeginPlay()
 	if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
 	{
 		DefaultWalkSpeed = MoveComp->MaxWalkSpeed;
+	}
+
+	if (HasAuthority() && PlayerCombatComponent != nullptr)
+	{
+		PlayerCombatComponent->OnPlayerDeath.AddDynamic(this, &AHuntOrDieCharacter::HandlePlayerDeath);
 	}
 }
 
@@ -104,6 +129,11 @@ void AHuntOrDieCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 
 	DOREPLIFETIME(AHuntOrDieCharacter, CurrentHeldActor);
 	DOREPLIFETIME(AHuntOrDieCharacter, bIsSprinting);
+	DOREPLIFETIME(AHuntOrDieCharacter, WeaponMagAmmo);
+	DOREPLIFETIME(AHuntOrDieCharacter, WeaponReserveAmmo);
+	DOREPLIFETIME(AHuntOrDieCharacter, WeaponFireMode);
+	DOREPLIFETIME(AHuntOrDieCharacter, bWeaponReloading);
+	DOREPLIFETIME(AHuntOrDieCharacter, bIsWeaponEquipped);
 }
 
 void AHuntOrDieCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -136,6 +166,20 @@ void AHuntOrDieCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 			EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Started, this, &AHuntOrDieCharacter::StartSprint);
 			EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Completed, this, &AHuntOrDieCharacter::StopSprint);
 			EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Canceled, this, &AHuntOrDieCharacter::StopSprint);
+		}
+		if (WeaponFireAction != nullptr)
+		{
+			EnhancedInputComponent->BindAction(WeaponFireAction, ETriggerEvent::Started, this, &AHuntOrDieCharacter::StartFire);
+			EnhancedInputComponent->BindAction(WeaponFireAction, ETriggerEvent::Completed, this, &AHuntOrDieCharacter::StopFire);
+			EnhancedInputComponent->BindAction(WeaponFireAction, ETriggerEvent::Canceled, this, &AHuntOrDieCharacter::StopFire);
+		}
+		if (ReloadAction != nullptr)
+		{
+			EnhancedInputComponent->BindAction(ReloadAction, ETriggerEvent::Started, this, &AHuntOrDieCharacter::ReloadWeapon);
+		}
+		if (ToggleFireModeAction != nullptr)
+		{
+			EnhancedInputComponent->BindAction(ToggleFireModeAction, ETriggerEvent::Started, this, &AHuntOrDieCharacter::ToggleFireMode);
 		}
 
 		const TObjectPtr<UInputAction> SlotActions[5] = {
@@ -210,6 +254,19 @@ void AHuntOrDieCharacter::DoJumpEnd()
 
 void AHuntOrDieCharacter::DoInteract()
 {
+	if (IsValid(OverlappingDeliveryBasket) && HasSausageSelected())
+	{
+		if (HasAuthority())
+		{
+			OverlappingDeliveryBasket->TryDeliverSausageServer(this);
+		}
+		else
+		{
+			ServerDeliverSausage(OverlappingDeliveryBasket);
+		}
+		return;
+	}
+
 	if (FirstPersonCameraComponent == nullptr || GetWorld() == nullptr)
 	{
 		return;
@@ -326,6 +383,18 @@ void AHuntOrDieCharacter::ServerUseItem_Implementation(int32 SlotIndex)
 void AHuntOrDieCharacter::HandleUseItemServer(int32 ClampedIndex)
 {
 	if (!HasAuthority() || !IsValid(CurrentHeldActor) || CurrentHeldSlotIndex == INDEX_NONE)
+	{
+		return;
+	}
+
+	// Weapons cannot be dropped or thrown via Q
+	if (CurrentHeldActor->IsA<AWeapon>() || (CurrentHeldItemData != nullptr && CurrentHeldItemData->ItemType == EItemType::Weapon))
+	{
+		return;
+	}
+
+	// Sausages are only delivered at the basket via E, never consumed via Q
+	if (CurrentHeldActor->IsA<ASausage>() || (CurrentHeldItemData != nullptr && (CurrentHeldItemData->ItemID == FName(TEXT("Sausage")) || CurrentHeldItemData->ItemType == EItemType::Processed)))
 	{
 		return;
 	}
@@ -495,6 +564,8 @@ void AHuntOrDieCharacter::UnequipCurrentHeldItemServer()
 	CurrentHeldItemData = nullptr;
 	CurrentHeldSlotIndex = INDEX_NONE;
 	bCurrentHeldConsumed = false;
+	bIsWeaponEquipped = false;
+	OnEquippedWeaponChanged.Broadcast(false);
 }
 
 void AHuntOrDieCharacter::SpawnAndAttachHeldItem(UItemDataAsset* ItemData)
@@ -521,6 +592,15 @@ void AHuntOrDieCharacter::SpawnAndAttachHeldItem(UItemDataAsset* ItemData)
 	{
 		USceneComponent* InitialTarget = IsLocallyControlled() ? Cast<USceneComponent>(FirstPersonMesh) : Cast<USceneComponent>(GetMesh());
 		EquipItem->Equip(this, InitialTarget, NAME_None);
+
+		if (AWeapon* Weapon = Cast<AWeapon>(EquipItem))
+		{
+			Weapon->OnAmmoChanged.AddDynamic(this, &AHuntOrDieCharacter::HandleEquippedWeaponAmmoChanged);
+			Weapon->OnFireModeChanged.AddDynamic(this, &AHuntOrDieCharacter::HandleEquippedWeaponFireModeChanged);
+			Weapon->OnReloadStateChanged.AddDynamic(this, &AHuntOrDieCharacter::HandleEquippedWeaponReloadStateChanged);
+			Weapon->OnWeaponFired.AddDynamic(this, &AHuntOrDieCharacter::HandleEquippedWeaponFired);
+			Weapon->InitializeFromOwnerState(WeaponMagAmmo, WeaponReserveAmmo, WeaponFireMode);
+		}
 	}
 	else
 	{
@@ -535,6 +615,8 @@ void AHuntOrDieCharacter::SpawnAndAttachHeldItem(UItemDataAsset* ItemData)
 	}
 
 	AttachHeldActorForPerspective(SpawnedActor);
+	bIsWeaponEquipped = SpawnedActor->IsA<AWeapon>();
+	OnEquippedWeaponChanged.Broadcast(bIsWeaponEquipped);
 }
 
 void AHuntOrDieCharacter::OnRep_CurrentHeldActor()
@@ -543,6 +625,12 @@ void AHuntOrDieCharacter::OnRep_CurrentHeldActor()
 	{
 		AttachHeldActorForPerspective(CurrentHeldActor);
 	}
+	OnEquippedWeaponChanged.Broadcast(IsWeaponEquipped());
+}
+
+void AHuntOrDieCharacter::OnRep_IsWeaponEquipped()
+{
+	OnEquippedWeaponChanged.Broadcast(IsWeaponEquipped());
 }
 
 void AHuntOrDieCharacter::AttachHeldActorForPerspective(AActor* ActorToAttach)
@@ -597,4 +685,368 @@ void AHuntOrDieCharacter::ServerTryPickup_Implementation(APickupable* TargetPick
 	{
 		TargetPickup->TryPickup(this);
 	}
+}
+
+AWeapon* AHuntOrDieCharacter::GetEquippedWeapon() const
+{
+	return Cast<AWeapon>(CurrentHeldActor);
+}
+
+void AHuntOrDieCharacter::StartFire()
+{
+	if (HasAuthority())
+	{
+		ServerStartFire_Implementation();
+	}
+	else
+	{
+		ServerStartFire();
+	}
+}
+
+void AHuntOrDieCharacter::StopFire()
+{
+	if (HasAuthority())
+	{
+		ServerStopFire_Implementation();
+	}
+	else
+	{
+		ServerStopFire();
+	}
+}
+
+void AHuntOrDieCharacter::ReloadWeapon()
+{
+	if (HasAuthority())
+	{
+		ServerReloadWeapon_Implementation();
+	}
+	else
+	{
+		ServerReloadWeapon();
+	}
+}
+
+void AHuntOrDieCharacter::ToggleFireMode()
+{
+	if (HasAuthority())
+	{
+		ServerToggleFireMode_Implementation();
+	}
+	else
+	{
+		ServerToggleFireMode();
+	}
+}
+
+void AHuntOrDieCharacter::ServerStartFire_Implementation()
+{
+	if (AWeapon* Weapon = GetEquippedWeapon())
+	{
+		Weapon->StartFire();
+	}
+}
+
+void AHuntOrDieCharacter::ServerStopFire_Implementation()
+{
+	if (AWeapon* Weapon = GetEquippedWeapon())
+	{
+		Weapon->StopFire();
+	}
+}
+
+void AHuntOrDieCharacter::ServerReloadWeapon_Implementation()
+{
+	if (AWeapon* Weapon = GetEquippedWeapon())
+	{
+		Weapon->StartReload();
+	}
+}
+
+void AHuntOrDieCharacter::ServerToggleFireMode_Implementation()
+{
+	if (AWeapon* Weapon = GetEquippedWeapon())
+	{
+		Weapon->ToggleFireMode();
+	}
+	else
+	{
+		WeaponFireMode = (WeaponFireMode == EFireMode::FullAuto) ? EFireMode::Single : EFireMode::FullAuto;
+		OnWeaponFireModeChanged.Broadcast(WeaponFireMode);
+		OnWeaponAmmoChanged.Broadcast(WeaponMagAmmo, WeaponMaxMagAmmo, WeaponReserveAmmo, WeaponMaxReserveAmmo);
+	}
+}
+
+int32 AHuntOrDieCharacter::AddWeaponReserveAmmo(int32 Amount)
+{
+	if (!HasAuthority() || Amount <= 0)
+	{
+		return 0;
+	}
+
+	if (AWeapon* Weapon = GetEquippedWeapon())
+	{
+		return Weapon->AddReserveAmmo(Amount);
+	}
+
+	const int32 Previous = WeaponReserveAmmo;
+	WeaponReserveAmmo = FMath::Clamp(WeaponReserveAmmo + Amount, 0, WeaponMaxReserveAmmo);
+	const int32 Added = WeaponReserveAmmo - Previous;
+
+	if (Added > 0)
+	{
+		OnWeaponAmmoChanged.Broadcast(WeaponMagAmmo, WeaponMaxMagAmmo, WeaponReserveAmmo, WeaponMaxReserveAmmo);
+	}
+
+	return Added;
+}
+
+void AHuntOrDieCharacter::OnRep_WeaponHUDState()
+{
+	OnWeaponAmmoChanged.Broadcast(WeaponMagAmmo, WeaponMaxMagAmmo, WeaponReserveAmmo, WeaponMaxReserveAmmo);
+}
+
+void AHuntOrDieCharacter::OnRep_WeaponFireMode()
+{
+	OnWeaponFireModeChanged.Broadcast(WeaponFireMode);
+	OnWeaponAmmoChanged.Broadcast(WeaponMagAmmo, WeaponMaxMagAmmo, WeaponReserveAmmo, WeaponMaxReserveAmmo);
+}
+
+void AHuntOrDieCharacter::OnRep_WeaponReloading()
+{
+	OnWeaponReloadStateChanged.Broadcast(bWeaponReloading);
+
+	if (bWeaponReloading)
+	{
+		PlayWeaponMontageOnMeshes(RifleReloadMontage);
+	}
+	else
+	{
+		StopWeaponMontageOnMeshes(RifleReloadMontage, 0.2f);
+	}
+}
+
+void AHuntOrDieCharacter::HandleEquippedWeaponAmmoChanged(int32 MagAmmo, int32 MaxMag, int32 ReserveAmmo, int32 MaxReserve)
+{
+	WeaponMagAmmo = MagAmmo;
+	WeaponMaxMagAmmo = MaxMag;
+	WeaponReserveAmmo = ReserveAmmo;
+	WeaponMaxReserveAmmo = MaxReserve;
+	OnWeaponAmmoChanged.Broadcast(WeaponMagAmmo, WeaponMaxMagAmmo, WeaponReserveAmmo, WeaponMaxReserveAmmo);
+}
+
+void AHuntOrDieCharacter::HandleEquippedWeaponFireModeChanged(EFireMode NewFireMode)
+{
+	WeaponFireMode = NewFireMode;
+	OnWeaponFireModeChanged.Broadcast(WeaponFireMode);
+	OnWeaponAmmoChanged.Broadcast(WeaponMagAmmo, WeaponMaxMagAmmo, WeaponReserveAmmo, WeaponMaxReserveAmmo);
+}
+
+void AHuntOrDieCharacter::HandleEquippedWeaponReloadStateChanged(bool bReloading)
+{
+	bWeaponReloading = bReloading;
+	OnWeaponReloadStateChanged.Broadcast(bWeaponReloading);
+
+	if (bWeaponReloading)
+	{
+		PlayWeaponMontageOnMeshes(RifleReloadMontage);
+	}
+	else
+	{
+		StopWeaponMontageOnMeshes(RifleReloadMontage, 0.2f);
+	}
+}
+
+void AHuntOrDieCharacter::HandleEquippedWeaponFired()
+{
+	if (HasAuthority())
+	{
+		MulticastPlayWeaponFireMontage();
+	}
+}
+
+void AHuntOrDieCharacter::MulticastPlayWeaponFireMontage_Implementation()
+{
+	PlayWeaponMontageOnMeshes(RifleFireMontage);
+}
+
+void AHuntOrDieCharacter::PlayWeaponMontageOnMeshes(UAnimMontage* Montage) const
+{
+	if (Montage == nullptr)
+	{
+		return;
+	}
+
+	if (GetMesh() != nullptr)
+	{
+		if (UAnimInstance* ThirdPersonAnim = GetMesh()->GetAnimInstance())
+		{
+			ThirdPersonAnim->Montage_Play(Montage);
+		}
+	}
+
+	if (FirstPersonMesh != nullptr && FirstPersonMesh != GetMesh())
+	{
+		if (UAnimInstance* FirstPersonAnim = FirstPersonMesh->GetAnimInstance())
+		{
+			FirstPersonAnim->Montage_Play(Montage);
+		}
+	}
+}
+
+void AHuntOrDieCharacter::StopWeaponMontageOnMeshes(UAnimMontage* Montage, float BlendOutTime) const
+{
+	if (Montage == nullptr)
+	{
+		return;
+	}
+
+	if (GetMesh() != nullptr)
+	{
+		if (UAnimInstance* ThirdPersonAnim = GetMesh()->GetAnimInstance())
+		{
+			ThirdPersonAnim->Montage_Stop(BlendOutTime, Montage);
+		}
+	}
+
+	if (FirstPersonMesh != nullptr && FirstPersonMesh != GetMesh())
+	{
+		if (UAnimInstance* FirstPersonAnim = FirstPersonMesh->GetAnimInstance())
+		{
+			FirstPersonAnim->Montage_Stop(BlendOutTime, Montage);
+		}
+	}
+}
+
+void AHuntOrDieCharacter::HandlePlayerDeath()
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	if (AWeapon* Weapon = GetEquippedWeapon())
+	{
+		Weapon->ResetWeaponOnDeath();
+	}
+
+	bCurrentHeldConsumed = true;
+	UnequipCurrentHeldItemServer();
+
+	if (InventoryComponent != nullptr)
+	{
+		InventoryComponent->ClearInventory();
+	}
+
+	WeaponMagAmmo = 0;
+	WeaponReserveAmmo = 0;
+	bWeaponReloading = false;
+
+	OnWeaponAmmoChanged.Broadcast(WeaponMagAmmo, WeaponMaxMagAmmo, WeaponReserveAmmo, WeaponMaxReserveAmmo);
+	OnWeaponReloadStateChanged.Broadcast(bWeaponReloading);
+}
+
+void AHuntOrDieCharacter::SetOverlappingDeliveryBasket(ASausageDeliveryBasket* NewBasket)
+{
+	if (OverlappingDeliveryBasket == NewBasket)
+	{
+		return;
+	}
+
+	OverlappingDeliveryBasket = NewBasket;
+	OnDeliveryBasketOverlapChanged.Broadcast(OverlappingDeliveryBasket);
+}
+
+bool AHuntOrDieCharacter::HasSausageSelected() const
+{
+	if (CurrentHeldActor != nullptr && CurrentHeldActor->IsA<ASausage>())
+	{
+		return true;
+	}
+
+	if (CurrentHeldItemData != nullptr)
+	{
+		if (CurrentHeldItemData->ItemID == FName(TEXT("Sausage")) || CurrentHeldItemData->ItemType == EItemType::Processed)
+		{
+			return true;
+		}
+	}
+
+	if (InventoryComponent != nullptr && ActiveHotbarSlotIndex != INDEX_NONE)
+	{
+		const TArray<FInventorySlot>& Slots = InventoryComponent->GetSlots();
+		if (Slots.IsValidIndex(ActiveHotbarSlotIndex) && !Slots[ActiveHotbarSlotIndex].IsEmpty())
+		{
+			const UItemDataAsset* SlotItem = Slots[ActiveHotbarSlotIndex].ItemData;
+			if (SlotItem != nullptr && (SlotItem->ItemID == FName(TEXT("Sausage")) || SlotItem->ItemType == EItemType::Processed))
+			{
+				return true;
+			}
+		}
+	}
+
+	return false;
+}
+
+void AHuntOrDieCharacter::ServerDeliverSausage_Implementation(ASausageDeliveryBasket* Basket)
+{
+	if (IsValid(Basket))
+	{
+		Basket->TryDeliverSausageServer(this);
+	}
+}
+
+int32 AHuntOrDieCharacter::ConsumeSelectedSausageForDelivery(const ASausageDeliveryBasket* Basket)
+{
+	if (!HasAuthority() || Basket == nullptr)
+	{
+		return 0;
+	}
+
+	// Case 1: Held sausage was already deducted from its slot on equip
+	if (CurrentHeldItemData != nullptr && CurrentHeldItemData->bDeductQuantityOnEquip && !bCurrentHeldConsumed && Basket->IsSausageItemData(CurrentHeldItemData))
+	{
+		bCurrentHeldConsumed = true;
+		if (CurrentHeldActor != nullptr)
+		{
+			if (AEquipItem* EquipItem = Cast<AEquipItem>(CurrentHeldActor))
+			{
+				EquipItem->Unequip(true);
+			}
+			CurrentHeldActor->Destroy();
+			CurrentHeldActor = nullptr;
+		}
+		CurrentHeldItemData = nullptr;
+		CurrentHeldSlotIndex = INDEX_NONE;
+		return 1;
+	}
+
+	// Case 2: Deduct 1 from the active hotbar slot if it holds sausage
+	if (InventoryComponent != nullptr && ActiveHotbarSlotIndex != INDEX_NONE)
+	{
+		const TArray<FInventorySlot>& Slots = InventoryComponent->GetSlots();
+		if (Slots.IsValidIndex(ActiveHotbarSlotIndex) && !Slots[ActiveHotbarSlotIndex].IsEmpty())
+		{
+			const UItemDataAsset* SlotItem = Slots[ActiveHotbarSlotIndex].ItemData;
+			if (Basket->IsSausageItemData(SlotItem) && InventoryComponent->DeductFromSlot(ActiveHotbarSlotIndex, 1))
+			{
+				if (Slots[ActiveHotbarSlotIndex].IsEmpty() && CurrentHeldActor != nullptr)
+				{
+					if (AEquipItem* EquipItem = Cast<AEquipItem>(CurrentHeldActor))
+					{
+						EquipItem->Unequip(true);
+					}
+					CurrentHeldActor->Destroy();
+					CurrentHeldActor = nullptr;
+					CurrentHeldItemData = nullptr;
+					CurrentHeldSlotIndex = INDEX_NONE;
+					bCurrentHeldConsumed = false;
+				}
+				return 1;
+			}
+		}
+	}
+
+	return 0;
 }

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Domain/ItemManage/Weapons/Weapon.h"
 #include "GameFramework/Character.h"
 #include "Logging/LogMacros.h"
 #include "HuntOrDieCharacter.generated.h"
@@ -13,13 +14,18 @@ class UCameraComponent;
 class UInputAction;
 class UInventoryComponent;
 class UPlayerAttribute;
+class UPlayerCombatComponent;
 class UItemDataAsset;
 class APickupable;
+class ASausageDeliveryBasket;
+class UAnimMontage;
 struct FInputActionValue;
 
 DECLARE_LOG_CATEGORY_EXTERN(LogTemplateCharacter, Log, All);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnHotbarSlotSelected, int32, SlotIndex);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnUseItemTriggered, int32, ActiveSlotIndex);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnDeliveryBasketOverlapChanged, ASausageDeliveryBasket*, Basket);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnEquippedWeaponChanged, bool, bHasWeaponEquipped);
 
 /**
  *  A basic first person character
@@ -44,6 +50,10 @@ class AHuntOrDieCharacter : public ACharacter
 	/** Replicated player attributes (health & stamina) */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UPlayerAttribute> PlayerAttribute;
+
+	/** Replicated player combat & death component */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UPlayerCombatComponent> PlayerCombatComponent;
 
 protected:
 
@@ -74,6 +84,18 @@ protected:
 	/** Sprint Input Action (LeftShift) */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category ="Input")
 	TObjectPtr<UInputAction> SprintAction;
+
+	/** Fire Weapon Input Action (Left Mouse Button) */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category ="Input")
+	TObjectPtr<UInputAction> WeaponFireAction;
+
+	/** Reload Weapon Input Action (R) */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category ="Input")
+	TObjectPtr<UInputAction> ReloadAction;
+
+	/** Toggle Weapon Fire Mode Input Action (G) */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category ="Input")
+	TObjectPtr<UInputAction> ToggleFireModeAction;
 
 	/** Hotbar Slot 1-5 Input Actions */
 	UPROPERTY(EditAnywhere, Category ="Input")
@@ -132,6 +154,38 @@ protected:
 	/** Spawned actor currently attached to the character's hand. */
 	UPROPERTY(VisibleInstanceOnly, ReplicatedUsing = OnRep_CurrentHeldActor, BlueprintReadOnly, Category ="Inventory|Held")
 	TObjectPtr<AActor> CurrentHeldActor = nullptr;
+
+	/** Persisted weapon magazine ammo (replicated for HUD and equip sync). */
+	UPROPERTY(VisibleInstanceOnly, ReplicatedUsing = OnRep_WeaponHUDState, BlueprintReadOnly, Category ="Weapon|Ammo")
+	int32 WeaponMagAmmo = 30;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category ="Weapon|Ammo")
+	int32 WeaponMaxMagAmmo = 30;
+
+	/** Persisted weapon reserve ammo (replicated for HUD and equip sync). */
+	UPROPERTY(VisibleInstanceOnly, ReplicatedUsing = OnRep_WeaponHUDState, BlueprintReadOnly, Category ="Weapon|Ammo")
+	int32 WeaponReserveAmmo = 60;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category ="Weapon|Ammo")
+	int32 WeaponMaxReserveAmmo = 60;
+
+	UPROPERTY(VisibleInstanceOnly, ReplicatedUsing = OnRep_WeaponFireMode, BlueprintReadOnly, Category ="Weapon|Combat")
+	EFireMode WeaponFireMode = EFireMode::FullAuto;
+
+	UPROPERTY(VisibleInstanceOnly, ReplicatedUsing = OnRep_WeaponReloading, BlueprintReadOnly, Category ="Weapon|Combat")
+	bool bWeaponReloading = false;
+
+	/** Replicated weapon-equipped flag for AnimBP on both Owner and Simulated Proxies. */
+	UPROPERTY(VisibleInstanceOnly, ReplicatedUsing = OnRep_IsWeaponEquipped, BlueprintReadOnly, Category ="Weapon")
+	bool bIsWeaponEquipped = false;
+
+	/** Replicated upper-body rifle fire montage played on GetMesh(). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category ="Weapon|Animation")
+	TObjectPtr<UAnimMontage> RifleFireMontage = nullptr;
+
+	/** Replicated upper-body rifle reload montage played on GetMesh(). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category ="Weapon|Animation")
+	TObjectPtr<UAnimMontage> RifleReloadMontage = nullptr;
 	
 public:
 	AHuntOrDieCharacter();
@@ -201,6 +255,63 @@ protected:
 	UFUNCTION(Server, Reliable)
 	void ServerTryPickup(APickupable* TargetPickup);
 
+	UFUNCTION(Server, Reliable)
+	void ServerDeliverSausage(ASausageDeliveryBasket* Basket);
+
+	UFUNCTION(BlueprintCallable, Category="Weapon|Combat")
+	void StartFire();
+
+	UFUNCTION(BlueprintCallable, Category="Weapon|Combat")
+	void StopFire();
+
+	UFUNCTION(BlueprintCallable, Category="Weapon|Combat")
+	void ReloadWeapon();
+
+	UFUNCTION(BlueprintCallable, Category="Weapon|Combat")
+	void ToggleFireMode();
+
+	UFUNCTION(Server, Reliable)
+	void ServerStartFire();
+
+	UFUNCTION(Server, Reliable)
+	void ServerStopFire();
+
+	UFUNCTION(Server, Reliable)
+	void ServerReloadWeapon();
+
+	UFUNCTION(Server, Reliable)
+	void ServerToggleFireMode();
+
+	UFUNCTION()
+	void OnRep_WeaponHUDState();
+
+	UFUNCTION()
+	void OnRep_WeaponFireMode();
+
+	UFUNCTION()
+	void OnRep_WeaponReloading();
+
+	UFUNCTION()
+	void OnRep_IsWeaponEquipped();
+
+	UFUNCTION()
+	void HandleEquippedWeaponAmmoChanged(int32 MagAmmo, int32 MaxMag, int32 ReserveAmmo, int32 MaxReserve);
+
+	UFUNCTION()
+	void HandleEquippedWeaponFireModeChanged(EFireMode NewFireMode);
+
+	UFUNCTION()
+	void HandleEquippedWeaponReloadStateChanged(bool bReloading);
+
+	UFUNCTION()
+	void HandleEquippedWeaponFired();
+
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastPlayWeaponFireMontage();
+
+	UFUNCTION()
+	void HandlePlayerDeath();
+
 private:
 	void HandleSelectHotbarSlotServer(int32 ClampedIndex);
 	void HandleUseItemServer(int32 ClampedIndex);
@@ -209,6 +320,11 @@ private:
 	void AttachHeldActorForPerspective(AActor* ActorToAttach);
 	void UnequipCurrentHeldItemServer();
 	void SpawnAndAttachHeldItem(UItemDataAsset* ItemData);
+	void PlayWeaponMontageOnMeshes(UAnimMontage* Montage) const;
+	void StopWeaponMontageOnMeshes(UAnimMontage* Montage, float BlendOutTime = 0.2f) const;
+
+	UPROPERTY(Transient)
+	TObjectPtr<ASausageDeliveryBasket> OverlappingDeliveryBasket = nullptr;
 
 protected:
 
@@ -240,11 +356,65 @@ public:
 	UFUNCTION(BlueprintPure, Category="Inventory")
 	int32 GetActiveHotbarSlotIndex() const { return ActiveHotbarSlotIndex; }
 
+	/** Adds rounds to persisted weapon reserve ammo (clamped to WeaponMaxReserveAmmo). Server only. */
+	UFUNCTION(BlueprintCallable, Category="Weapon|Ammo")
+	int32 AddWeaponReserveAmmo(int32 Amount);
+
+	UFUNCTION(BlueprintPure, Category="Weapon|Ammo")
+	int32 GetWeaponMagAmmo() const { return WeaponMagAmmo; }
+
+	UFUNCTION(BlueprintPure, Category="Weapon|Ammo")
+	int32 GetWeaponMaxMagAmmo() const { return WeaponMaxMagAmmo; }
+
+	UFUNCTION(BlueprintPure, Category="Weapon|Ammo")
+	int32 GetWeaponReserveAmmo() const { return WeaponReserveAmmo; }
+
+	UFUNCTION(BlueprintPure, Category="Weapon|Ammo")
+	int32 GetWeaponMaxReserveAmmo() const { return WeaponMaxReserveAmmo; }
+
+	UFUNCTION(BlueprintPure, Category="Weapon|Combat")
+	EFireMode GetWeaponFireMode() const { return WeaponFireMode; }
+
+	UFUNCTION(BlueprintPure, Category="Weapon|Combat")
+	bool IsWeaponReloading() const { return bWeaponReloading; }
+
+	UFUNCTION(BlueprintPure, Category="Weapon")
+	AWeapon* GetEquippedWeapon() const;
+
+	UFUNCTION(BlueprintPure, Category="Weapon")
+	bool IsWeaponEquipped() const { return bIsWeaponEquipped || GetEquippedWeapon() != nullptr; }
+
+	void SetOverlappingDeliveryBasket(ASausageDeliveryBasket* NewBasket);
+
+	UFUNCTION(BlueprintPure, Category="Delivery")
+	ASausageDeliveryBasket* GetOverlappingDeliveryBasket() const { return OverlappingDeliveryBasket; }
+
+	UFUNCTION(BlueprintPure, Category="Delivery")
+	bool HasSausageSelected() const;
+
+	/** Consumes 1 selected sausage from the held item or active hotbar slot on the server. */
+	int32 ConsumeSelectedSausageForDelivery(const ASausageDeliveryBasket* Basket);
+
 	UPROPERTY(BlueprintAssignable, Category="Inventory|Events")
 	FOnHotbarSlotSelected OnHotbarSlotSelected;
 
 	UPROPERTY(BlueprintAssignable, Category="Inventory|Events")
 	FOnUseItemTriggered OnUseItemTriggered;
+
+	UPROPERTY(BlueprintAssignable, Category="Delivery|Events")
+	FOnDeliveryBasketOverlapChanged OnDeliveryBasketOverlapChanged;
+
+	UPROPERTY(BlueprintAssignable, Category="Weapon|Events")
+	FOnWeaponAmmoChanged OnWeaponAmmoChanged;
+
+	UPROPERTY(BlueprintAssignable, Category="Weapon|Events")
+	FOnWeaponFireModeChanged OnWeaponFireModeChanged;
+
+	UPROPERTY(BlueprintAssignable, Category="Weapon|Events")
+	FOnWeaponReloadStateChanged OnWeaponReloadStateChanged;
+
+	UPROPERTY(BlueprintAssignable, Category="Weapon|Events")
+	FOnEquippedWeaponChanged OnEquippedWeaponChanged;
 
 };
 
