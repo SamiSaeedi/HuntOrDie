@@ -28,6 +28,7 @@ class HUNTORDIE_API APickupable : public AActor
 public:
 	APickupable();
 
+	virtual void BeginPlay() override;
 	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 

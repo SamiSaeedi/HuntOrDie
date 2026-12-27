@@ -33,6 +33,16 @@ APickupable::APickupable()
 	InterpToMovement->ControlPoints.Add(FInterpControlPoint(FVector(0.f, 0.f, 100.f), true));
 }
 
+void APickupable::BeginPlay()
+{
+	Super::BeginPlay();
+
+	if (bIsEquipped)
+	{
+		ApplyEquippedState();
+	}
+}
+
 void APickupable::OnConstruction(const FTransform& Transform)
 {
 	Super::OnConstruction(Transform);
@@ -168,11 +178,13 @@ void APickupable::SetIdleMotionEnabled(bool bEnabled)
 	{
 		if (bEnabled)
 		{
+			RotatingMovement->RotationRate = FRotator(0.f, 45.f, 0.f);
 			RotatingMovement->SetComponentTickEnabled(true);
 			RotatingMovement->Activate(true);
 		}
 		else
 		{
+			RotatingMovement->RotationRate = FRotator::ZeroRotator;
 			RotatingMovement->Deactivate();
 			RotatingMovement->SetComponentTickEnabled(false);
 		}
