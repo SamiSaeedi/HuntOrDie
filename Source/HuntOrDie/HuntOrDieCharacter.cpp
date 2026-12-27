@@ -5,10 +5,16 @@
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Domain/Character/PlayerComponent/InventoryComponent/InventoryComponent.h"
+#include "Domain/ItemManage/EquipItem/EquipItem.h"
+#include "Domain/ItemManage/ItemData/Data/ItemDataAsset.h"
+#include "Domain/ItemManage/PickupAble/Pickupable.h"
+#include "Engine/World.h"
 #include "EnhancedInputComponent.h"
 #include "InputActionValue.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "HuntOrDie.h"
+#include "Net/UnrealNetwork.h"
 
 AHuntOrDieCharacter::AHuntOrDieCharacter()
 {
@@ -42,6 +48,15 @@ AHuntOrDieCharacter::AHuntOrDieCharacter()
 	// Configure character movement
 	GetCharacterMovement()->BrakingDecelerationFalling = 1500.0f;
 	GetCharacterMovement()->AirControl = 0.5f;
+
+	InventoryComponent = CreateDefaultSubobject<UInventoryComponent>(TEXT("InventoryComponent"));
+}
+
+void AHuntOrDieCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME(AHuntOrDieCharacter, CurrentHeldActor);
 }
 
 void AHuntOrDieCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -59,6 +74,27 @@ void AHuntOrDieCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 		// Looking/Aiming
 		EnhancedInputComponent->BindAction(LookAction, ETriggerEvent::Triggered, this, &AHuntOrDieCharacter::LookInput);
 		EnhancedInputComponent->BindAction(MouseLookAction, ETriggerEvent::Triggered, this, &AHuntOrDieCharacter::LookInput);
+
+		// Item Interaction & Hotbar
+		if (InteractAction != nullptr)
+		{
+			EnhancedInputComponent->BindAction(InteractAction, ETriggerEvent::Started, this, &AHuntOrDieCharacter::DoInteract);
+		}
+		if (UseItemAction != nullptr)
+		{
+			EnhancedInputComponent->BindAction(UseItemAction, ETriggerEvent::Started, this, &AHuntOrDieCharacter::DoUseItem);
+		}
+
+		const TObjectPtr<UInputAction> SlotActions[5] = {
+			SelectSlot1Action, SelectSlot2Action, SelectSlot3Action, SelectSlot4Action, SelectSlot5Action
+		};
+		for (int32 SlotIdx = 0; SlotIdx < 5; ++SlotIdx)
+		{
+			if (SlotActions[SlotIdx] != nullptr)
+			{
+				EnhancedInputComponent->BindAction(SlotActions[SlotIdx], ETriggerEvent::Started, this, &AHuntOrDieCharacter::SelectHotbarSlot, SlotIdx);
+			}
+		}
 	}
 	else
 	{
@@ -117,4 +153,175 @@ void AHuntOrDieCharacter::DoJumpEnd()
 {
 	// pass StopJumping to the character
 	StopJumping();
+}
+
+void AHuntOrDieCharacter::DoInteract()
+{
+	if (FirstPersonCameraComponent == nullptr || GetWorld() == nullptr)
+	{
+		return;
+	}
+
+	const FVector Start = FirstPersonCameraComponent->GetComponentLocation();
+	const FVector End = Start + FirstPersonCameraComponent->GetForwardVector() * InteractTraceDistance;
+
+	FHitResult HitResult;
+	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(InteractTrace), false, this);
+	if (CurrentHeldActor != nullptr)
+	{
+		QueryParams.AddIgnoredActor(CurrentHeldActor);
+	}
+
+	if (GetWorld()->LineTraceSingleByChannel(HitResult, Start, End, ECC_Visibility, QueryParams))
+	{
+		if (APickupable* HitPickup = Cast<APickupable>(HitResult.GetActor()))
+		{
+			ServerTryPickup(HitPickup);
+		}
+	}
+}
+
+void AHuntOrDieCharacter::DoUseItem()
+{
+	OnUseItemTriggered.Broadcast(ActiveHotbarSlotIndex);
+}
+
+void AHuntOrDieCharacter::SelectHotbarSlot(int32 SlotIndex)
+{
+	const int32 ClampedIndex = FMath::Clamp(SlotIndex, 0, 4);
+	ActiveHotbarSlotIndex = ClampedIndex;
+	OnHotbarSlotSelected.Broadcast(ActiveHotbarSlotIndex);
+
+	if (HasAuthority())
+	{
+		HandleSelectHotbarSlotServer(ClampedIndex);
+	}
+	else
+	{
+		ServerSelectHotbarSlot(ClampedIndex);
+	}
+}
+
+void AHuntOrDieCharacter::ServerSelectHotbarSlot_Implementation(int32 SlotIndex)
+{
+	const int32 ClampedIndex = FMath::Clamp(SlotIndex, 0, 4);
+	ActiveHotbarSlotIndex = ClampedIndex;
+	HandleSelectHotbarSlotServer(ClampedIndex);
+}
+
+void AHuntOrDieCharacter::HandleSelectHotbarSlotServer(int32 ClampedIndex)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	UnequipCurrentHeldItemServer();
+
+	if (InventoryComponent == nullptr)
+	{
+		return;
+	}
+
+	const TArray<FInventorySlot>& Slots = InventoryComponent->GetSlots();
+	if (!Slots.IsValidIndex(ClampedIndex) || Slots[ClampedIndex].IsEmpty())
+	{
+		return;
+	}
+
+	UItemDataAsset* NewItemData = Slots[ClampedIndex].ItemData;
+	if (NewItemData == nullptr)
+	{
+		return;
+	}
+
+	if (NewItemData->bDeductQuantityOnEquip)
+	{
+		if (Slots[ClampedIndex].Quantity < 1 || !InventoryComponent->DeductFromSlot(ClampedIndex, 1))
+		{
+			return;
+		}
+	}
+
+	CurrentHeldItemData = NewItemData;
+	CurrentHeldSlotIndex = ClampedIndex;
+	bCurrentHeldConsumed = false;
+	SpawnAndAttachHeldItem(NewItemData);
+}
+
+void AHuntOrDieCharacter::UnequipCurrentHeldItemServer()
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	if (CurrentHeldItemData != nullptr && CurrentHeldItemData->bDeductQuantityOnEquip && !bCurrentHeldConsumed && InventoryComponent != nullptr)
+	{
+		InventoryComponent->ReturnToSlot(CurrentHeldSlotIndex, CurrentHeldItemData, 1);
+	}
+
+	if (CurrentHeldActor != nullptr)
+	{
+		if (AEquipItem* EquipItem = Cast<AEquipItem>(CurrentHeldActor))
+		{
+			EquipItem->Unequip(true);
+		}
+		CurrentHeldActor->Destroy();
+		CurrentHeldActor = nullptr;
+	}
+
+	CurrentHeldItemData = nullptr;
+	CurrentHeldSlotIndex = INDEX_NONE;
+	bCurrentHeldConsumed = false;
+}
+
+void AHuntOrDieCharacter::SpawnAndAttachHeldItem(UItemDataAsset* ItemData)
+{
+	if (!HasAuthority() || ItemData == nullptr || ItemData->HeldActorClass == nullptr || GetWorld() == nullptr)
+	{
+		return;
+	}
+
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.Owner = this;
+	SpawnParams.Instigator = this;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	AActor* SpawnedActor = GetWorld()->SpawnActor<AActor>(ItemData->HeldActorClass, GetActorTransform(), SpawnParams);
+	if (SpawnedActor == nullptr)
+	{
+		return;
+	}
+
+	CurrentHeldActor = SpawnedActor;
+
+	if (AEquipItem* EquipItem = Cast<AEquipItem>(SpawnedActor))
+	{
+		EquipItem->Equip(this, FirstPersonMesh, NAME_None);
+	}
+	else
+	{
+		if (APickupable* Pickup = Cast<APickupable>(SpawnedActor))
+		{
+			Pickup->SetEquippedState(true);
+		}
+		else
+		{
+			SpawnedActor->SetActorEnableCollision(false);
+		}
+
+		if (FirstPersonMesh != nullptr)
+		{
+			SpawnedActor->AttachToComponent(FirstPersonMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, FName(TEXT("HandGrip_R")));
+		}
+	}
+}
+
+void AHuntOrDieCharacter::ServerTryPickup_Implementation(APickupable* TargetPickup)
+{
+	if (TargetPickup != nullptr)
+	{
+		TargetPickup->TryPickup(this);
+	}
 }
