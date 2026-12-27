@@ -1,10 +1,12 @@
 #include "Pickupable.h"
 #include "Components/InterpToMovementComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Domain/Character/PlayerComponent/InventoryComponent/InventoryComponent.h"
 #include "Domain/ItemManage/ItemData/Data/ItemDataAsset.h"
 #include "GameFramework/RotatingMovementComponent.h"
+#include "HuntOrDieCharacter.h"
 #include "Net/UnrealNetwork.h"
 
 APickupable::APickupable()
@@ -19,6 +21,12 @@ APickupable::APickupable()
 	SetRootComponent(ItemMesh);
 	ItemMesh->SetIsReplicated(true);
 	ItemMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
+	ItemSkeletalMesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("ItemSkeletalMesh"));
+	ItemSkeletalMesh->SetupAttachment(ItemMesh);
+	ItemSkeletalMesh->SetIsReplicated(true);
+	ItemSkeletalMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	ItemSkeletalMesh->SetVisibility(false, true);
 
 	InteractionSphere = CreateDefaultSubobject<USphereComponent>(TEXT("InteractionSphere"));
 	InteractionSphere->SetupAttachment(ItemMesh);
@@ -72,6 +80,21 @@ int32 APickupable::TryPickup(AActor* PickingUpActor)
 	if (bIsEquipped || !HasAuthority() || !CanBePickedUpBy(PickingUpActor))
 	{
 		return 0;
+	}
+
+	if (ItemData->AmmoAmount > 0)
+	{
+		if (AHuntOrDieCharacter* Character = Cast<AHuntOrDieCharacter>(PickingUpActor))
+		{
+			const int32 RoundsToGive = ItemData->AmmoAmount * FMath::Max(1, Quantity);
+			const int32 AddedRounds = Character->AddWeaponReserveAmmo(RoundsToGive);
+			if (AddedRounds > 0)
+			{
+				OnPickedUp.Broadcast(PickingUpActor, AddedRounds, 0);
+				Destroy();
+			}
+			return AddedRounds;
+		}
 	}
 
 	UInventoryComponent* Inventory = PickingUpActor->FindComponentByClass<UInventoryComponent>();
@@ -216,6 +239,13 @@ void APickupable::ApplyEquippedState()
 		ItemMesh->SetEnableGravity(false);
 		ItemMesh->SetVisibility(true, true);
 	}
+
+	if (ItemSkeletalMesh != nullptr && ItemSkeletalMesh->GetSkeletalMeshAsset() != nullptr)
+	{
+		ItemSkeletalMesh->SetSimulatePhysics(false);
+		ItemSkeletalMesh->SetEnableGravity(false);
+		ItemSkeletalMesh->SetVisibility(true, true);
+	}
 }
 
 void APickupable::ApplyUnequippedState()
@@ -297,8 +327,29 @@ void APickupable::SetIdleMotionEnabled(bool bEnabled)
 
 void APickupable::SyncVisualFromItemData()
 {
-	if (ItemMesh != nullptr && ItemData != nullptr && ItemData->WorldMesh != nullptr)
+	if (ItemData == nullptr)
+	{
+		return;
+	}
+
+	if (ItemData->WorldSkeletalMesh != nullptr && ItemSkeletalMesh != nullptr)
+	{
+		ItemSkeletalMesh->SetSkeletalMeshAsset(ItemData->WorldSkeletalMesh);
+		ItemSkeletalMesh->SetVisibility(true, true);
+
+		if (ItemMesh != nullptr)
+		{
+			ItemMesh->SetStaticMesh(nullptr);
+		}
+	}
+	else if (ItemData->WorldMesh != nullptr && ItemMesh != nullptr)
 	{
 		ItemMesh->SetStaticMesh(ItemData->WorldMesh);
+
+		if (ItemSkeletalMesh != nullptr)
+		{
+			ItemSkeletalMesh->SetSkeletalMeshAsset(nullptr);
+			ItemSkeletalMesh->SetVisibility(false, true);
+		}
 	}
 }

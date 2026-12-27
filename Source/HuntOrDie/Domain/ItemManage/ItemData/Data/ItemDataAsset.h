@@ -5,6 +5,7 @@
 #include "../Enum/ItemType.h"
 #include "ItemDataAsset.generated.h"
 
+class USkeletalMesh;
 class UStaticMesh;
 class UTexture2D;
 
@@ -28,6 +29,14 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Visual")
 	TObjectPtr<UStaticMesh> WorldMesh = nullptr;
+
+	/** Optional skeletal mesh used for weapons/items instead of WorldMesh. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Visual")
+	TObjectPtr<USkeletalMesh> WorldSkeletalMesh = nullptr;
+
+	/** Ammo rounds granted when this item is an ammo pickup. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ammo", meta = (ClampMin = "0"))
+	int32 AmmoAmount = 0;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Stacking", meta = (ClampMin = "1"))
 	int32 MaxStackSize = 1;

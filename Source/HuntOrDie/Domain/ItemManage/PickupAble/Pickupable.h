@@ -5,6 +5,7 @@
 #include "Pickupable.generated.h"
 
 class USphereComponent;
+class USkeletalMeshComponent;
 class UStaticMeshComponent;
 class UItemDataAsset;
 class URotatingMovementComponent;
@@ -54,6 +55,9 @@ public:
 	UStaticMeshComponent* GetItemMesh() const { return ItemMesh; }
 
 	UFUNCTION(BlueprintPure, Category = "Pickup")
+	USkeletalMeshComponent* GetItemSkeletalMesh() const { return ItemSkeletalMesh; }
+
+	UFUNCTION(BlueprintPure, Category = "Pickup")
 	USphereComponent* GetInteractionSphere() const { return InteractionSphere; }
 
 	UFUNCTION(BlueprintPure, Category = "Pickup")
@@ -85,6 +89,9 @@ public:
 protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
 	TObjectPtr<UStaticMeshComponent> ItemMesh;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
+	TObjectPtr<USkeletalMeshComponent> ItemSkeletalMesh;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
 	TObjectPtr<USphereComponent> InteractionSphere;
