@@ -15,14 +15,15 @@
 #include "Domain/ItemManage/Items/EnergyDrink/EnergyDrink.h"
 #include "Domain/ItemManage/Items/RawMeat/RawMeat.h"
 #include "Domain/ItemManage/Items/Sausage/Sausage.h"
+#include "Domain/ItemManage/Items/Spear/Spear.h"
 #include "Domain/ItemManage/PickupAble/Pickupable.h"
-#include "Domain/ItemManage/Weapons/Weapon.h"
 #include "Engine/World.h"
 #include "EnhancedInputComponent.h"
 #include "InputActionValue.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "HuntOrDie.h"
 #include "Net/UnrealNetwork.h"
+#include "TimerManager.h"
 
 AHuntOrDieCharacter::AHuntOrDieCharacter()
 {
@@ -33,18 +34,6 @@ AHuntOrDieCharacter::AHuntOrDieCharacter()
 	
 	// Create the first person mesh that will be viewed only by this character's owner
 	FirstPersonMesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("First Person Mesh"));
-
-	static ConstructorHelpers::FObjectFinder<UAnimMontage> FireMontageFinder(TEXT("/Game/Domain/Animations/Rifle/AM_Rifle_Fire.AM_Rifle_Fire"));
-	if (FireMontageFinder.Succeeded())
-	{
-		RifleFireMontage = FireMontageFinder.Object;
-	}
-
-	static ConstructorHelpers::FObjectFinder<UAnimMontage> ReloadMontageFinder(TEXT("/Game/Domain/Animations/Rifle/AM_Rifle_Reload.AM_Rifle_Reload"));
-	if (ReloadMontageFinder.Succeeded())
-	{
-		RifleReloadMontage = ReloadMontageFinder.Object;
-	}
 
 	FirstPersonMesh->SetupAttachment(GetMesh());
 	FirstPersonMesh->SetOnlyOwnerSee(true);
@@ -129,11 +118,9 @@ void AHuntOrDieCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 
 	DOREPLIFETIME(AHuntOrDieCharacter, CurrentHeldActor);
 	DOREPLIFETIME(AHuntOrDieCharacter, bIsSprinting);
-	DOREPLIFETIME(AHuntOrDieCharacter, WeaponMagAmmo);
-	DOREPLIFETIME(AHuntOrDieCharacter, WeaponReserveAmmo);
-	DOREPLIFETIME(AHuntOrDieCharacter, WeaponFireMode);
-	DOREPLIFETIME(AHuntOrDieCharacter, bWeaponReloading);
-	DOREPLIFETIME(AHuntOrDieCharacter, bIsWeaponEquipped);
+	DOREPLIFETIME(AHuntOrDieCharacter, bHasSpearEquipped);
+	DOREPLIFETIME(AHuntOrDieCharacter, bIsAimingSpear);
+	DOREPLIFETIME(AHuntOrDieCharacter, bIsThrowingSpear);
 }
 
 void AHuntOrDieCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -167,19 +154,15 @@ void AHuntOrDieCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 			EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Completed, this, &AHuntOrDieCharacter::StopSprint);
 			EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Canceled, this, &AHuntOrDieCharacter::StopSprint);
 		}
-		if (WeaponFireAction != nullptr)
+		if (AimAction != nullptr)
 		{
-			EnhancedInputComponent->BindAction(WeaponFireAction, ETriggerEvent::Started, this, &AHuntOrDieCharacter::StartFire);
-			EnhancedInputComponent->BindAction(WeaponFireAction, ETriggerEvent::Completed, this, &AHuntOrDieCharacter::StopFire);
-			EnhancedInputComponent->BindAction(WeaponFireAction, ETriggerEvent::Canceled, this, &AHuntOrDieCharacter::StopFire);
+			EnhancedInputComponent->BindAction(AimAction, ETriggerEvent::Started, this, &AHuntOrDieCharacter::StartAim);
+			EnhancedInputComponent->BindAction(AimAction, ETriggerEvent::Completed, this, &AHuntOrDieCharacter::StopAim);
+			EnhancedInputComponent->BindAction(AimAction, ETriggerEvent::Canceled, this, &AHuntOrDieCharacter::StopAim);
 		}
-		if (ReloadAction != nullptr)
+		if (AttackAction != nullptr)
 		{
-			EnhancedInputComponent->BindAction(ReloadAction, ETriggerEvent::Started, this, &AHuntOrDieCharacter::ReloadWeapon);
-		}
-		if (ToggleFireModeAction != nullptr)
-		{
-			EnhancedInputComponent->BindAction(ToggleFireModeAction, ETriggerEvent::Started, this, &AHuntOrDieCharacter::ToggleFireMode);
+			EnhancedInputComponent->BindAction(AttackAction, ETriggerEvent::Started, this, &AHuntOrDieCharacter::DoAttack);
 		}
 
 		const TObjectPtr<UInputAction> SlotActions[5] = {
@@ -387,12 +370,6 @@ void AHuntOrDieCharacter::HandleUseItemServer(int32 ClampedIndex)
 		return;
 	}
 
-	// Weapons cannot be dropped or thrown via Q
-	if (CurrentHeldActor->IsA<AWeapon>() || (CurrentHeldItemData != nullptr && CurrentHeldItemData->ItemType == EItemType::Weapon))
-	{
-		return;
-	}
-
 	// Sausages are only delivered at the basket via E, never consumed via Q
 	if (CurrentHeldActor->IsA<ASausage>() || (CurrentHeldItemData != nullptr && (CurrentHeldItemData->ItemID == FName(TEXT("Sausage")) || CurrentHeldItemData->ItemType == EItemType::Processed)))
 	{
@@ -561,11 +538,26 @@ void AHuntOrDieCharacter::UnequipCurrentHeldItemServer()
 		CurrentHeldActor = nullptr;
 	}
 
+	const bool bWasAiming = bIsAimingSpear;
 	CurrentHeldItemData = nullptr;
 	CurrentHeldSlotIndex = INDEX_NONE;
 	bCurrentHeldConsumed = false;
-	bIsWeaponEquipped = false;
-	OnEquippedWeaponChanged.Broadcast(false);
+	bHasSpearEquipped = false;
+	bIsAimingSpear = false;
+	bIsThrowingSpear = false;
+	bThrowReleasedThisSwing = false;
+
+	if (bWasAiming)
+	{
+		OnSpearAimStateChanged.Broadcast(false);
+		OnBP_SpearAimChanged(false);
+		UpdateSpearAimMontagePlayback(false);
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(SpearThrowFinishTimerHandle);
+	}
 }
 
 void AHuntOrDieCharacter::SpawnAndAttachHeldItem(UItemDataAsset* ItemData)
@@ -587,20 +579,22 @@ void AHuntOrDieCharacter::SpawnAndAttachHeldItem(UItemDataAsset* ItemData)
 	}
 
 	CurrentHeldActor = SpawnedActor;
+	bHasSpearEquipped = SpawnedActor->IsA<ASpear>();
+	if (!bHasSpearEquipped)
+	{
+		bIsAimingSpear = false;
+		bIsThrowingSpear = false;
+	}
 
 	if (AEquipItem* EquipItem = Cast<AEquipItem>(SpawnedActor))
 	{
-		USceneComponent* InitialTarget = IsLocallyControlled() ? Cast<USceneComponent>(FirstPersonMesh) : Cast<USceneComponent>(GetMesh());
-		EquipItem->Equip(this, InitialTarget, NAME_None);
-
-		if (AWeapon* Weapon = Cast<AWeapon>(EquipItem))
-		{
-			Weapon->OnAmmoChanged.AddDynamic(this, &AHuntOrDieCharacter::HandleEquippedWeaponAmmoChanged);
-			Weapon->OnFireModeChanged.AddDynamic(this, &AHuntOrDieCharacter::HandleEquippedWeaponFireModeChanged);
-			Weapon->OnReloadStateChanged.AddDynamic(this, &AHuntOrDieCharacter::HandleEquippedWeaponReloadStateChanged);
-			Weapon->OnWeaponFired.AddDynamic(this, &AHuntOrDieCharacter::HandleEquippedWeaponFired);
-			Weapon->InitializeFromOwnerState(WeaponMagAmmo, WeaponReserveAmmo, WeaponFireMode);
-		}
+		const bool bUseFirstPersonMesh = IsLocallyControlled()
+			&& FirstPersonMesh != nullptr
+			&& !FirstPersonMesh->bHiddenInGame
+			&& FirstPersonMesh->IsVisible()
+			&& FirstPersonMesh->GetSkeletalMeshAsset() != nullptr;
+		USceneComponent* InitialTarget = bUseFirstPersonMesh ? Cast<USceneComponent>(FirstPersonMesh) : Cast<USceneComponent>(GetMesh());
+		EquipItem->Equip(this, InitialTarget, ItemData->AttachSocketName);
 	}
 	else
 	{
@@ -615,8 +609,6 @@ void AHuntOrDieCharacter::SpawnAndAttachHeldItem(UItemDataAsset* ItemData)
 	}
 
 	AttachHeldActorForPerspective(SpawnedActor);
-	bIsWeaponEquipped = SpawnedActor->IsA<AWeapon>();
-	OnEquippedWeaponChanged.Broadcast(bIsWeaponEquipped);
 }
 
 void AHuntOrDieCharacter::OnRep_CurrentHeldActor()
@@ -625,12 +617,6 @@ void AHuntOrDieCharacter::OnRep_CurrentHeldActor()
 	{
 		AttachHeldActorForPerspective(CurrentHeldActor);
 	}
-	OnEquippedWeaponChanged.Broadcast(IsWeaponEquipped());
-}
-
-void AHuntOrDieCharacter::OnRep_IsWeaponEquipped()
-{
-	OnEquippedWeaponChanged.Broadcast(IsWeaponEquipped());
 }
 
 void AHuntOrDieCharacter::AttachHeldActorForPerspective(AActor* ActorToAttach)
@@ -640,29 +626,24 @@ void AHuntOrDieCharacter::AttachHeldActorForPerspective(AActor* ActorToAttach)
 		return;
 	}
 
-	USkeletalMeshComponent* TargetMesh = nullptr;
-	FName TargetSocket = NAME_None;
+	const bool bUseFirstPersonMesh = IsLocallyControlled()
+		&& FirstPersonMesh != nullptr
+		&& !FirstPersonMesh->bHiddenInGame
+		&& FirstPersonMesh->IsVisible()
+		&& FirstPersonMesh->GetSkeletalMeshAsset() != nullptr;
 
-	if (IsLocallyControlled())
+	USkeletalMeshComponent* TargetMesh = bUseFirstPersonMesh ? FirstPersonMesh : GetMesh();
+
+	const UItemDataAsset* ItemData = CurrentHeldItemData.Get();
+	if (ItemData == nullptr)
 	{
-		TargetMesh = FirstPersonMesh;
-		TargetSocket = FName(TEXT("HandGrip_R"));
-	}
-	else
-	{
-		TargetMesh = GetMesh();
-		if (TargetMesh != nullptr)
+		if (const APickupable* Pickup = Cast<APickupable>(ActorToAttach))
 		{
-			if (TargetMesh->DoesSocketExist(FName(TEXT("HandGrip_R"))))
-			{
-				TargetSocket = FName(TEXT("HandGrip_R"));
-			}
-			else if (TargetMesh->DoesSocketExist(FName(TEXT("hand_r"))))
-			{
-				TargetSocket = FName(TEXT("hand_r"));
-			}
+			ItemData = Pickup->GetItemData();
 		}
 	}
+
+	ActorToAttach->SetActorHiddenInGame(false);
 
 	if (APickupable* Pickup = Cast<APickupable>(ActorToAttach))
 	{
@@ -670,12 +651,47 @@ void AHuntOrDieCharacter::AttachHeldActorForPerspective(AActor* ActorToAttach)
 		{
 			MeshComp->SetOnlyOwnerSee(false);
 			MeshComp->SetOwnerNoSee(false);
+			MeshComp->SetHiddenInGame(false);
+		}
+		if (USkeletalMeshComponent* SkelMeshComp = Pickup->GetItemSkeletalMesh())
+		{
+			SkelMeshComp->SetOnlyOwnerSee(false);
+			SkelMeshComp->SetOwnerNoSee(false);
+			SkelMeshComp->SetHiddenInGame(false);
 		}
 	}
 
-	if (TargetMesh != nullptr)
+	if (TargetMesh == nullptr)
 	{
-		ActorToAttach->AttachToComponent(TargetMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, TargetSocket);
+		return;
+	}
+
+	FName TargetSocket = NAME_None;
+	if (ItemData != nullptr && !ItemData->AttachSocketName.IsNone())
+	{
+		if (TargetMesh->DoesSocketExist(ItemData->AttachSocketName))
+		{
+			TargetSocket = ItemData->AttachSocketName;
+		}
+		else
+		{
+			UE_LOG(LogHuntOrDie, Warning, TEXT("AttachHeldActorForPerspective: AttachSocketName '%s' on '%s' does not exist on mesh '%s'."),
+				*ItemData->AttachSocketName.ToString(), *ItemData->GetName(), *TargetMesh->GetName());
+		}
+	}
+	else
+	{
+		UE_LOG(LogHuntOrDie, Warning, TEXT("AttachHeldActorForPerspective: AttachSocketName is None or ItemData is null for '%s'."),
+			*ActorToAttach->GetName());
+	}
+
+	ActorToAttach->AttachToComponent(TargetMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, TargetSocket);
+
+	if (ItemData != nullptr)
+	{
+		ActorToAttach->SetActorRelativeLocation(ItemData->AttachLocationOffset);
+		ActorToAttach->SetActorRelativeRotation(ItemData->AttachRotationOffset);
+		ActorToAttach->SetActorRelativeScale3D(ItemData->AttachScale);
 	}
 }
 
@@ -687,248 +703,11 @@ void AHuntOrDieCharacter::ServerTryPickup_Implementation(APickupable* TargetPick
 	}
 }
 
-AWeapon* AHuntOrDieCharacter::GetEquippedWeapon() const
-{
-	return Cast<AWeapon>(CurrentHeldActor);
-}
-
-void AHuntOrDieCharacter::StartFire()
-{
-	if (HasAuthority())
-	{
-		ServerStartFire_Implementation();
-	}
-	else
-	{
-		ServerStartFire();
-	}
-}
-
-void AHuntOrDieCharacter::StopFire()
-{
-	if (HasAuthority())
-	{
-		ServerStopFire_Implementation();
-	}
-	else
-	{
-		ServerStopFire();
-	}
-}
-
-void AHuntOrDieCharacter::ReloadWeapon()
-{
-	if (HasAuthority())
-	{
-		ServerReloadWeapon_Implementation();
-	}
-	else
-	{
-		ServerReloadWeapon();
-	}
-}
-
-void AHuntOrDieCharacter::ToggleFireMode()
-{
-	if (HasAuthority())
-	{
-		ServerToggleFireMode_Implementation();
-	}
-	else
-	{
-		ServerToggleFireMode();
-	}
-}
-
-void AHuntOrDieCharacter::ServerStartFire_Implementation()
-{
-	if (AWeapon* Weapon = GetEquippedWeapon())
-	{
-		Weapon->StartFire();
-	}
-}
-
-void AHuntOrDieCharacter::ServerStopFire_Implementation()
-{
-	if (AWeapon* Weapon = GetEquippedWeapon())
-	{
-		Weapon->StopFire();
-	}
-}
-
-void AHuntOrDieCharacter::ServerReloadWeapon_Implementation()
-{
-	if (AWeapon* Weapon = GetEquippedWeapon())
-	{
-		Weapon->StartReload();
-	}
-}
-
-void AHuntOrDieCharacter::ServerToggleFireMode_Implementation()
-{
-	if (AWeapon* Weapon = GetEquippedWeapon())
-	{
-		Weapon->ToggleFireMode();
-	}
-	else
-	{
-		WeaponFireMode = (WeaponFireMode == EFireMode::FullAuto) ? EFireMode::Single : EFireMode::FullAuto;
-		OnWeaponFireModeChanged.Broadcast(WeaponFireMode);
-		OnWeaponAmmoChanged.Broadcast(WeaponMagAmmo, WeaponMaxMagAmmo, WeaponReserveAmmo, WeaponMaxReserveAmmo);
-	}
-}
-
-int32 AHuntOrDieCharacter::AddWeaponReserveAmmo(int32 Amount)
-{
-	if (!HasAuthority() || Amount <= 0)
-	{
-		return 0;
-	}
-
-	if (AWeapon* Weapon = GetEquippedWeapon())
-	{
-		return Weapon->AddReserveAmmo(Amount);
-	}
-
-	const int32 Previous = WeaponReserveAmmo;
-	WeaponReserveAmmo = FMath::Clamp(WeaponReserveAmmo + Amount, 0, WeaponMaxReserveAmmo);
-	const int32 Added = WeaponReserveAmmo - Previous;
-
-	if (Added > 0)
-	{
-		OnWeaponAmmoChanged.Broadcast(WeaponMagAmmo, WeaponMaxMagAmmo, WeaponReserveAmmo, WeaponMaxReserveAmmo);
-	}
-
-	return Added;
-}
-
-void AHuntOrDieCharacter::OnRep_WeaponHUDState()
-{
-	OnWeaponAmmoChanged.Broadcast(WeaponMagAmmo, WeaponMaxMagAmmo, WeaponReserveAmmo, WeaponMaxReserveAmmo);
-}
-
-void AHuntOrDieCharacter::OnRep_WeaponFireMode()
-{
-	OnWeaponFireModeChanged.Broadcast(WeaponFireMode);
-	OnWeaponAmmoChanged.Broadcast(WeaponMagAmmo, WeaponMaxMagAmmo, WeaponReserveAmmo, WeaponMaxReserveAmmo);
-}
-
-void AHuntOrDieCharacter::OnRep_WeaponReloading()
-{
-	OnWeaponReloadStateChanged.Broadcast(bWeaponReloading);
-
-	if (bWeaponReloading)
-	{
-		PlayWeaponMontageOnMeshes(RifleReloadMontage);
-	}
-	else
-	{
-		StopWeaponMontageOnMeshes(RifleReloadMontage, 0.2f);
-	}
-}
-
-void AHuntOrDieCharacter::HandleEquippedWeaponAmmoChanged(int32 MagAmmo, int32 MaxMag, int32 ReserveAmmo, int32 MaxReserve)
-{
-	WeaponMagAmmo = MagAmmo;
-	WeaponMaxMagAmmo = MaxMag;
-	WeaponReserveAmmo = ReserveAmmo;
-	WeaponMaxReserveAmmo = MaxReserve;
-	OnWeaponAmmoChanged.Broadcast(WeaponMagAmmo, WeaponMaxMagAmmo, WeaponReserveAmmo, WeaponMaxReserveAmmo);
-}
-
-void AHuntOrDieCharacter::HandleEquippedWeaponFireModeChanged(EFireMode NewFireMode)
-{
-	WeaponFireMode = NewFireMode;
-	OnWeaponFireModeChanged.Broadcast(WeaponFireMode);
-	OnWeaponAmmoChanged.Broadcast(WeaponMagAmmo, WeaponMaxMagAmmo, WeaponReserveAmmo, WeaponMaxReserveAmmo);
-}
-
-void AHuntOrDieCharacter::HandleEquippedWeaponReloadStateChanged(bool bReloading)
-{
-	bWeaponReloading = bReloading;
-	OnWeaponReloadStateChanged.Broadcast(bWeaponReloading);
-
-	if (bWeaponReloading)
-	{
-		PlayWeaponMontageOnMeshes(RifleReloadMontage);
-	}
-	else
-	{
-		StopWeaponMontageOnMeshes(RifleReloadMontage, 0.2f);
-	}
-}
-
-void AHuntOrDieCharacter::HandleEquippedWeaponFired()
-{
-	if (HasAuthority())
-	{
-		MulticastPlayWeaponFireMontage();
-	}
-}
-
-void AHuntOrDieCharacter::MulticastPlayWeaponFireMontage_Implementation()
-{
-	PlayWeaponMontageOnMeshes(RifleFireMontage);
-}
-
-void AHuntOrDieCharacter::PlayWeaponMontageOnMeshes(UAnimMontage* Montage) const
-{
-	if (Montage == nullptr)
-	{
-		return;
-	}
-
-	if (GetMesh() != nullptr)
-	{
-		if (UAnimInstance* ThirdPersonAnim = GetMesh()->GetAnimInstance())
-		{
-			ThirdPersonAnim->Montage_Play(Montage);
-		}
-	}
-
-	if (FirstPersonMesh != nullptr && FirstPersonMesh != GetMesh())
-	{
-		if (UAnimInstance* FirstPersonAnim = FirstPersonMesh->GetAnimInstance())
-		{
-			FirstPersonAnim->Montage_Play(Montage);
-		}
-	}
-}
-
-void AHuntOrDieCharacter::StopWeaponMontageOnMeshes(UAnimMontage* Montage, float BlendOutTime) const
-{
-	if (Montage == nullptr)
-	{
-		return;
-	}
-
-	if (GetMesh() != nullptr)
-	{
-		if (UAnimInstance* ThirdPersonAnim = GetMesh()->GetAnimInstance())
-		{
-			ThirdPersonAnim->Montage_Stop(BlendOutTime, Montage);
-		}
-	}
-
-	if (FirstPersonMesh != nullptr && FirstPersonMesh != GetMesh())
-	{
-		if (UAnimInstance* FirstPersonAnim = FirstPersonMesh->GetAnimInstance())
-		{
-			FirstPersonAnim->Montage_Stop(BlendOutTime, Montage);
-		}
-	}
-}
-
 void AHuntOrDieCharacter::HandlePlayerDeath()
 {
 	if (!HasAuthority())
 	{
 		return;
-	}
-
-	if (AWeapon* Weapon = GetEquippedWeapon())
-	{
-		Weapon->ResetWeaponOnDeath();
 	}
 
 	bCurrentHeldConsumed = true;
@@ -938,13 +717,255 @@ void AHuntOrDieCharacter::HandlePlayerDeath()
 	{
 		InventoryComponent->ClearInventory();
 	}
+}
 
-	WeaponMagAmmo = 0;
-	WeaponReserveAmmo = 0;
-	bWeaponReloading = false;
+void AHuntOrDieCharacter::StartAim()
+{
+	if (!bHasSpearEquipped || bIsThrowingSpear || bIsAimingSpear)
+	{
+		return;
+	}
 
-	OnWeaponAmmoChanged.Broadcast(WeaponMagAmmo, WeaponMaxMagAmmo, WeaponReserveAmmo, WeaponMaxReserveAmmo);
-	OnWeaponReloadStateChanged.Broadcast(bWeaponReloading);
+	bIsAimingSpear = true;
+	OnSpearAimStateChanged.Broadcast(true);
+	OnBP_SpearAimChanged(true);
+	UpdateSpearAimMontagePlayback(true);
+	if (!HasAuthority())
+	{
+		ServerSetAimingSpear(true);
+	}
+}
+
+void AHuntOrDieCharacter::StopAim()
+{
+	if (!bIsAimingSpear)
+	{
+		return;
+	}
+
+	bIsAimingSpear = false;
+	OnSpearAimStateChanged.Broadcast(false);
+	OnBP_SpearAimChanged(false);
+	UpdateSpearAimMontagePlayback(false);
+	if (!HasAuthority())
+	{
+		ServerSetAimingSpear(false);
+	}
+}
+
+void AHuntOrDieCharacter::ServerSetAimingSpear_Implementation(bool bNewAiming)
+{
+	const bool bTargetAiming = bNewAiming && bHasSpearEquipped && !bIsThrowingSpear;
+	if (bIsAimingSpear != bTargetAiming)
+	{
+		bIsAimingSpear = bTargetAiming;
+		OnSpearAimStateChanged.Broadcast(bIsAimingSpear);
+		OnBP_SpearAimChanged(bIsAimingSpear);
+		UpdateSpearAimMontagePlayback(bIsAimingSpear);
+	}
+}
+
+void AHuntOrDieCharacter::OnRep_IsAimingSpear()
+{
+	OnSpearAimStateChanged.Broadcast(bIsAimingSpear);
+	OnBP_SpearAimChanged(bIsAimingSpear);
+	UpdateSpearAimMontagePlayback(bIsAimingSpear);
+}
+
+void AHuntOrDieCharacter::UpdateSpearAimMontagePlayback(bool bShouldPlay)
+{
+	if (SpearAimMontage == nullptr || GetMesh() == nullptr)
+	{
+		return;
+	}
+
+	if (UAnimInstance* AnimInst = GetMesh()->GetAnimInstance())
+	{
+		if (bShouldPlay)
+		{
+			if (!AnimInst->Montage_IsPlaying(SpearAimMontage))
+			{
+				AnimInst->Montage_Play(SpearAimMontage, 1.0f);
+			}
+		}
+		else if (AnimInst->Montage_IsPlaying(SpearAimMontage))
+		{
+			AnimInst->Montage_Stop(0.15f, SpearAimMontage);
+		}
+	}
+}
+
+void AHuntOrDieCharacter::DoAttack()
+{
+	if (!bHasSpearEquipped || bIsThrowingSpear)
+	{
+		return;
+	}
+
+	FVector AimOrigin = GetActorLocation();
+	FVector AimDirection = GetActorForwardVector();
+	if (FirstPersonCameraComponent != nullptr)
+	{
+		AimOrigin = FirstPersonCameraComponent->GetComponentLocation();
+		AimDirection = FirstPersonCameraComponent->GetForwardVector();
+	}
+	else
+	{
+		FRotator EyesRot;
+		GetActorEyesViewPoint(AimOrigin, EyesRot);
+		AimDirection = EyesRot.Vector();
+	}
+
+	ServerStartSpearThrow(AimOrigin, AimDirection);
+}
+
+void AHuntOrDieCharacter::ServerStartSpearThrow_Implementation(FVector_NetQuantize AimOrigin, FVector_NetQuantizeNormal AimDirection)
+{
+	if (!HasAuthority() || !bHasSpearEquipped || bIsThrowingSpear || !IsValid(Cast<ASpear>(CurrentHeldActor)))
+	{
+		return;
+	}
+
+	const bool bWasAiming = bIsAimingSpear;
+	bIsThrowingSpear = true;
+	bIsAimingSpear = false;
+	bThrowReleasedThisSwing = false;
+	if (bWasAiming)
+	{
+		OnSpearAimStateChanged.Broadcast(false);
+		OnBP_SpearAimChanged(false);
+		UpdateSpearAimMontagePlayback(false);
+	}
+
+	// Sanity-check client aim origin against server character location
+	const FVector ClientOrigin(AimOrigin);
+	if (FVector::DistSquared(ClientOrigin, GetActorLocation()) > FMath::Square(300.f))
+	{
+		FRotator EyesRot;
+		GetActorEyesViewPoint(PendingThrowAimOrigin, EyesRot);
+		PendingThrowAimDir = EyesRot.Vector().GetSafeNormal();
+	}
+	else
+	{
+		PendingThrowAimOrigin = ClientOrigin;
+		PendingThrowAimDir = FVector(AimDirection).GetSafeNormal();
+	}
+
+	if (PendingThrowAimDir.IsNearlyZero())
+	{
+		PendingThrowAimDir = GetBaseAimRotation().Vector().GetSafeNormal();
+	}
+
+	MulticastPlaySpearThrowMontage();
+
+	if (UWorld* World = GetWorld())
+	{
+		const float MontageLen = (SpearThrowMontage != nullptr) ? SpearThrowMontage->GetPlayLength() : 0.67f;
+		World->GetTimerManager().SetTimer(
+			SpearThrowFinishTimerHandle,
+			this,
+			&AHuntOrDieCharacter::FinishSpearThrowServer,
+			FMath::Max(0.15f, MontageLen),
+			false
+		);
+	}
+}
+
+void AHuntOrDieCharacter::MulticastPlaySpearThrowMontage_Implementation()
+{
+	OnSpearThrowTriggered.Broadcast();
+	OnBP_SpearThrow();
+
+	if (SpearThrowMontage != nullptr && GetMesh() != nullptr)
+	{
+		if (UAnimInstance* AnimInst = GetMesh()->GetAnimInstance())
+		{
+			AnimInst->Montage_Play(SpearThrowMontage, 1.0f);
+		}
+	}
+}
+
+void AHuntOrDieCharacter::ExecuteSpearThrowRelease()
+{
+	if (!HasAuthority() || !bHasSpearEquipped || bThrowReleasedThisSwing)
+	{
+		return;
+	}
+
+	bThrowReleasedThisSwing = true;
+
+	UWorld* World = GetWorld();
+	if (World == nullptr)
+	{
+		return;
+	}
+
+	const FVector TraceEnd = PendingThrowAimOrigin + PendingThrowAimDir * SpearThrowTraceDistance;
+	FHitResult HitResult;
+	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(SpearAimTrace), false, this);
+	if (CurrentHeldActor != nullptr)
+	{
+		QueryParams.AddIgnoredActor(CurrentHeldActor);
+	}
+
+	FVector TargetPoint = TraceEnd;
+	if (World->LineTraceSingleByChannel(HitResult, PendingThrowAimOrigin, TraceEnd, ECC_Visibility, QueryParams))
+	{
+		TargetPoint = HitResult.ImpactPoint;
+	}
+
+	FVector SpawnLocation = PendingThrowAimOrigin + PendingThrowAimDir * 60.f;
+	if (GetMesh() != nullptr && CurrentHeldItemData != nullptr && !CurrentHeldItemData->AttachSocketName.IsNone() && GetMesh()->DoesSocketExist(CurrentHeldItemData->AttachSocketName))
+	{
+		SpawnLocation = GetMesh()->GetSocketLocation(CurrentHeldItemData->AttachSocketName);
+	}
+
+	const FVector LaunchDir = (TargetPoint - SpawnLocation).GetSafeNormal();
+	const FRotator SpawnRotation = LaunchDir.Rotation();
+
+	TSubclassOf<AActor> SpearClass = (CurrentHeldItemData != nullptr && CurrentHeldItemData->HeldActorClass != nullptr)
+		? CurrentHeldItemData->HeldActorClass
+		: TSubclassOf<AActor>(ASpear::StaticClass());
+
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.Owner = this;
+	SpawnParams.Instigator = this;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	if (ASpear* LaunchedSpear = Cast<ASpear>(World->SpawnActor<AActor>(SpearClass, SpawnLocation, SpawnRotation, SpawnParams)))
+	{
+		LaunchedSpear->LaunchAsProjectile(LaunchDir, this);
+	}
+
+	// Consume the held spear so switching slots won't return a phantom copy
+	bCurrentHeldConsumed = true;
+	bHasSpearEquipped = false;
+	bIsAimingSpear = false;
+
+	if (CurrentHeldActor != nullptr)
+	{
+		CurrentHeldActor->Destroy();
+		CurrentHeldActor = nullptr;
+	}
+
+	CurrentHeldItemData = nullptr;
+	CurrentHeldSlotIndex = INDEX_NONE;
+}
+
+void AHuntOrDieCharacter::FinishSpearThrowServer()
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	if (!bThrowReleasedThisSwing && bHasSpearEquipped)
+	{
+		ExecuteSpearThrowRelease();
+	}
+
+	bIsThrowingSpear = false;
+	bThrowReleasedThisSwing = false;
 }
 
 void AHuntOrDieCharacter::SetOverlappingDeliveryBasket(ASausageDeliveryBasket* NewBasket)

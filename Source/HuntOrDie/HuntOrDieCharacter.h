@@ -3,7 +3,6 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Domain/ItemManage/Weapons/Weapon.h"
 #include "GameFramework/Character.h"
 #include "Logging/LogMacros.h"
 #include "HuntOrDieCharacter.generated.h"
@@ -18,6 +17,7 @@ class UPlayerCombatComponent;
 class UItemDataAsset;
 class APickupable;
 class ASausageDeliveryBasket;
+class ASpear;
 class UAnimMontage;
 struct FInputActionValue;
 
@@ -25,7 +25,8 @@ DECLARE_LOG_CATEGORY_EXTERN(LogTemplateCharacter, Log, All);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnHotbarSlotSelected, int32, SlotIndex);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnUseItemTriggered, int32, ActiveSlotIndex);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnDeliveryBasketOverlapChanged, ASausageDeliveryBasket*, Basket);
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnEquippedWeaponChanged, bool, bHasWeaponEquipped);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnSpearAimStateChanged, bool, bIsAiming);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnSpearThrowTriggered);
 
 /**
  *  A basic first person character
@@ -85,17 +86,13 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category ="Input")
 	TObjectPtr<UInputAction> SprintAction;
 
-	/** Fire Weapon Input Action (Left Mouse Button) */
+	/** Aim Spear Input Action (Right Mouse Button - Hold) */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category ="Input")
-	TObjectPtr<UInputAction> WeaponFireAction;
+	TObjectPtr<UInputAction> AimAction;
 
-	/** Reload Weapon Input Action (R) */
+	/** Attack / Throw Spear Input Action (Left Mouse Button) */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category ="Input")
-	TObjectPtr<UInputAction> ReloadAction;
-
-	/** Toggle Weapon Fire Mode Input Action (G) */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category ="Input")
-	TObjectPtr<UInputAction> ToggleFireModeAction;
+	TObjectPtr<UInputAction> AttackAction;
 
 	/** Hotbar Slot 1-5 Input Actions */
 	UPROPERTY(EditAnywhere, Category ="Input")
@@ -155,37 +152,33 @@ protected:
 	UPROPERTY(VisibleInstanceOnly, ReplicatedUsing = OnRep_CurrentHeldActor, BlueprintReadOnly, Category ="Inventory|Held")
 	TObjectPtr<AActor> CurrentHeldActor = nullptr;
 
-	/** Persisted weapon magazine ammo (replicated for HUD and equip sync). */
-	UPROPERTY(VisibleInstanceOnly, ReplicatedUsing = OnRep_WeaponHUDState, BlueprintReadOnly, Category ="Weapon|Ammo")
-	int32 WeaponMagAmmo = 30;
+	/** True when the player is currently holding an ASpear in hand. */
+	UPROPERTY(VisibleInstanceOnly, Replicated, BlueprintReadOnly, Category ="Combat|Spear")
+	bool bHasSpearEquipped = false;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category ="Weapon|Ammo")
-	int32 WeaponMaxMagAmmo = 30;
+	/** True while holding Aim (RMB) with a spear equipped. */
+	UPROPERTY(VisibleInstanceOnly, ReplicatedUsing = OnRep_IsAimingSpear, BlueprintReadOnly, Category ="Combat|Spear")
+	bool bIsAimingSpear = false;
 
-	/** Persisted weapon reserve ammo (replicated for HUD and equip sync). */
-	UPROPERTY(VisibleInstanceOnly, ReplicatedUsing = OnRep_WeaponHUDState, BlueprintReadOnly, Category ="Weapon|Ammo")
-	int32 WeaponReserveAmmo = 60;
+	/** True while the spear throw montage is playing. */
+	UPROPERTY(VisibleInstanceOnly, Replicated, BlueprintReadOnly, Category ="Combat|Spear")
+	bool bIsThrowingSpear = false;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category ="Weapon|Ammo")
-	int32 WeaponMaxReserveAmmo = 60;
+	/** Montage played while holding Aim (RMB) with a spear equipped (Arms slot). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category ="Combat|Spear")
+	TObjectPtr<UAnimMontage> SpearAimMontage = nullptr;
 
-	UPROPERTY(VisibleInstanceOnly, ReplicatedUsing = OnRep_WeaponFireMode, BlueprintReadOnly, Category ="Weapon|Combat")
-	EFireMode WeaponFireMode = EFireMode::FullAuto;
+	/** Montage played when throwing the spear (contains UAnimNotify_ThrowSpear). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category ="Combat|Spear")
+	TObjectPtr<UAnimMontage> SpearThrowMontage = nullptr;
 
-	UPROPERTY(VisibleInstanceOnly, ReplicatedUsing = OnRep_WeaponReloading, BlueprintReadOnly, Category ="Weapon|Combat")
-	bool bWeaponReloading = false;
+	/** Launch speed of the thrown spear projectile (cm/s). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category ="Combat|Spear", meta = (ClampMin = "100.0"))
+	float SpearThrowSpeed = 2400.f;
 
-	/** Replicated weapon-equipped flag for AnimBP on both Owner and Simulated Proxies. */
-	UPROPERTY(VisibleInstanceOnly, ReplicatedUsing = OnRep_IsWeaponEquipped, BlueprintReadOnly, Category ="Weapon")
-	bool bIsWeaponEquipped = false;
-
-	/** Replicated upper-body rifle fire montage played on GetMesh(). */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category ="Weapon|Animation")
-	TObjectPtr<UAnimMontage> RifleFireMontage = nullptr;
-
-	/** Replicated upper-body rifle reload montage played on GetMesh(). */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category ="Weapon|Animation")
-	TObjectPtr<UAnimMontage> RifleReloadMontage = nullptr;
+	/** Line-trace distance used to aim the thrown spear toward the center of the screen. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category ="Combat|Spear", meta = (ClampMin = "100.0"))
+	float SpearThrowTraceDistance = 5000.f;
 	
 public:
 	AHuntOrDieCharacter();
@@ -230,6 +223,27 @@ protected:
 	UFUNCTION(BlueprintCallable, Category="Movement")
 	virtual void StopSprint();
 
+	/** Starts aiming the equipped spear (RMB hold) */
+	UFUNCTION(BlueprintCallable, Category="Combat|Spear")
+	virtual void StartAim();
+
+	/** Stops aiming the equipped spear (RMB release) */
+	UFUNCTION(BlueprintCallable, Category="Combat|Spear")
+	virtual void StopAim();
+
+	/** Triggers spear throw when AttackAction (LMB) is pressed */
+	UFUNCTION(BlueprintCallable, Category="Combat|Spear")
+	virtual void DoAttack();
+
+	UFUNCTION(Server, Reliable)
+	void ServerSetAimingSpear(bool bNewAiming);
+
+	UFUNCTION(Server, Reliable)
+	void ServerStartSpearThrow(FVector_NetQuantize AimOrigin, FVector_NetQuantizeNormal AimDirection);
+
+	UFUNCTION(NetMulticast, Reliable)
+	void MulticastPlaySpearThrowMontage();
+
 	UFUNCTION(Server, Reliable)
 	void ServerSetSprinting(bool bNewSprinting);
 
@@ -238,6 +252,9 @@ protected:
 
 	UFUNCTION()
 	void OnRep_CurrentHeldActor();
+
+	UFUNCTION()
+	void OnRep_IsAimingSpear();
 
 	/**
 	 * Selects one of the 5 hotbar slots (0-based index 0..4):
@@ -258,57 +275,6 @@ protected:
 	UFUNCTION(Server, Reliable)
 	void ServerDeliverSausage(ASausageDeliveryBasket* Basket);
 
-	UFUNCTION(BlueprintCallable, Category="Weapon|Combat")
-	void StartFire();
-
-	UFUNCTION(BlueprintCallable, Category="Weapon|Combat")
-	void StopFire();
-
-	UFUNCTION(BlueprintCallable, Category="Weapon|Combat")
-	void ReloadWeapon();
-
-	UFUNCTION(BlueprintCallable, Category="Weapon|Combat")
-	void ToggleFireMode();
-
-	UFUNCTION(Server, Reliable)
-	void ServerStartFire();
-
-	UFUNCTION(Server, Reliable)
-	void ServerStopFire();
-
-	UFUNCTION(Server, Reliable)
-	void ServerReloadWeapon();
-
-	UFUNCTION(Server, Reliable)
-	void ServerToggleFireMode();
-
-	UFUNCTION()
-	void OnRep_WeaponHUDState();
-
-	UFUNCTION()
-	void OnRep_WeaponFireMode();
-
-	UFUNCTION()
-	void OnRep_WeaponReloading();
-
-	UFUNCTION()
-	void OnRep_IsWeaponEquipped();
-
-	UFUNCTION()
-	void HandleEquippedWeaponAmmoChanged(int32 MagAmmo, int32 MaxMag, int32 ReserveAmmo, int32 MaxReserve);
-
-	UFUNCTION()
-	void HandleEquippedWeaponFireModeChanged(EFireMode NewFireMode);
-
-	UFUNCTION()
-	void HandleEquippedWeaponReloadStateChanged(bool bReloading);
-
-	UFUNCTION()
-	void HandleEquippedWeaponFired();
-
-	UFUNCTION(NetMulticast, Unreliable)
-	void MulticastPlayWeaponFireMontage();
-
 	UFUNCTION()
 	void HandlePlayerDeath();
 
@@ -320,11 +286,17 @@ private:
 	void AttachHeldActorForPerspective(AActor* ActorToAttach);
 	void UnequipCurrentHeldItemServer();
 	void SpawnAndAttachHeldItem(UItemDataAsset* ItemData);
-	void PlayWeaponMontageOnMeshes(UAnimMontage* Montage) const;
-	void StopWeaponMontageOnMeshes(UAnimMontage* Montage, float BlendOutTime = 0.2f) const;
 
 	UPROPERTY(Transient)
 	TObjectPtr<ASausageDeliveryBasket> OverlappingDeliveryBasket = nullptr;
+
+	FVector PendingThrowAimOrigin = FVector::ZeroVector;
+	FVector PendingThrowAimDir = FVector::ForwardVector;
+	bool bThrowReleasedThisSwing = false;
+	FTimerHandle SpearThrowFinishTimerHandle;
+
+	void FinishSpearThrowServer();
+	void UpdateSpearAimMontagePlayback(bool bShouldPlay);
 
 protected:
 
@@ -356,34 +328,6 @@ public:
 	UFUNCTION(BlueprintPure, Category="Inventory")
 	int32 GetActiveHotbarSlotIndex() const { return ActiveHotbarSlotIndex; }
 
-	/** Adds rounds to persisted weapon reserve ammo (clamped to WeaponMaxReserveAmmo). Server only. */
-	UFUNCTION(BlueprintCallable, Category="Weapon|Ammo")
-	int32 AddWeaponReserveAmmo(int32 Amount);
-
-	UFUNCTION(BlueprintPure, Category="Weapon|Ammo")
-	int32 GetWeaponMagAmmo() const { return WeaponMagAmmo; }
-
-	UFUNCTION(BlueprintPure, Category="Weapon|Ammo")
-	int32 GetWeaponMaxMagAmmo() const { return WeaponMaxMagAmmo; }
-
-	UFUNCTION(BlueprintPure, Category="Weapon|Ammo")
-	int32 GetWeaponReserveAmmo() const { return WeaponReserveAmmo; }
-
-	UFUNCTION(BlueprintPure, Category="Weapon|Ammo")
-	int32 GetWeaponMaxReserveAmmo() const { return WeaponMaxReserveAmmo; }
-
-	UFUNCTION(BlueprintPure, Category="Weapon|Combat")
-	EFireMode GetWeaponFireMode() const { return WeaponFireMode; }
-
-	UFUNCTION(BlueprintPure, Category="Weapon|Combat")
-	bool IsWeaponReloading() const { return bWeaponReloading; }
-
-	UFUNCTION(BlueprintPure, Category="Weapon")
-	AWeapon* GetEquippedWeapon() const;
-
-	UFUNCTION(BlueprintPure, Category="Weapon")
-	bool IsWeaponEquipped() const { return bIsWeaponEquipped || GetEquippedWeapon() != nullptr; }
-
 	void SetOverlappingDeliveryBasket(ASausageDeliveryBasket* NewBasket);
 
 	UFUNCTION(BlueprintPure, Category="Delivery")
@@ -395,6 +339,18 @@ public:
 	/** Consumes 1 selected sausage from the held item or active hotbar slot on the server. */
 	int32 ConsumeSelectedSausageForDelivery(const ASausageDeliveryBasket* Basket);
 
+	/** Called on the server by UAnimNotify_ThrowSpear (or fallback timer) to spawn & launch the spear. */
+	void ExecuteSpearThrowRelease();
+
+	UFUNCTION(BlueprintPure, Category="Combat|Spear")
+	bool HasSpearEquipped() const { return bHasSpearEquipped; }
+
+	UFUNCTION(BlueprintPure, Category="Combat|Spear")
+	bool IsAimingSpear() const { return bIsAimingSpear; }
+
+	UFUNCTION(BlueprintPure, Category="Combat|Spear")
+	bool IsThrowingSpear() const { return bIsThrowingSpear; }
+
 	UPROPERTY(BlueprintAssignable, Category="Inventory|Events")
 	FOnHotbarSlotSelected OnHotbarSlotSelected;
 
@@ -404,17 +360,19 @@ public:
 	UPROPERTY(BlueprintAssignable, Category="Delivery|Events")
 	FOnDeliveryBasketOverlapChanged OnDeliveryBasketOverlapChanged;
 
-	UPROPERTY(BlueprintAssignable, Category="Weapon|Events")
-	FOnWeaponAmmoChanged OnWeaponAmmoChanged;
+	UPROPERTY(BlueprintAssignable, Category="Combat|Spear")
+	FOnSpearAimStateChanged OnSpearAimStateChanged;
 
-	UPROPERTY(BlueprintAssignable, Category="Weapon|Events")
-	FOnWeaponFireModeChanged OnWeaponFireModeChanged;
+	UPROPERTY(BlueprintAssignable, Category="Combat|Spear")
+	FOnSpearThrowTriggered OnSpearThrowTriggered;
 
-	UPROPERTY(BlueprintAssignable, Category="Weapon|Events")
-	FOnWeaponReloadStateChanged OnWeaponReloadStateChanged;
+	/** Blueprint hook fired on server and all clients when spear aim state changes. */
+	UFUNCTION(BlueprintImplementableEvent, Category="Combat|Spear")
+	void OnBP_SpearAimChanged(bool bIsAiming);
 
-	UPROPERTY(BlueprintAssignable, Category="Weapon|Events")
-	FOnEquippedWeaponChanged OnEquippedWeaponChanged;
+	/** Blueprint hook fired on server and all clients when spear throw montage should play. */
+	UFUNCTION(BlueprintImplementableEvent, Category="Combat|Spear")
+	void OnBP_SpearThrow();
 
 };
 
