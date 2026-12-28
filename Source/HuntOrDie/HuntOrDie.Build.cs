@@ -18,19 +18,14 @@ public class HuntOrDie : ModuleRules
 			"StateTreeModule",
 			"GameplayStateTreeModule",
 			"UMG",
-			"Slate"
+			"Slate",
+			"Niagara"
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[] { });
 
 		PublicIncludePaths.AddRange(new string[] {
-			"HuntOrDie",
-			"HuntOrDie/Variant_Horror",
-			"HuntOrDie/Variant_Horror/UI",
-			"HuntOrDie/Variant_Shooter",
-			"HuntOrDie/Variant_Shooter/AI",
-			"HuntOrDie/Variant_Shooter/UI",
-			"HuntOrDie/Variant_Shooter/Weapons"
+			"HuntOrDie"
 		});
 
 		// Uncomment if you are using Slate UI

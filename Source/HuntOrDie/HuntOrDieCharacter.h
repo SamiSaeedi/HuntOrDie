@@ -18,6 +18,7 @@ class UItemDataAsset;
 class APickupable;
 class ASausageDeliveryBasket;
 class ASpear;
+class ASword;
 class UAnimMontage;
 struct FInputActionValue;
 
@@ -179,6 +180,50 @@ protected:
 	/** Line-trace distance used to aim the thrown spear toward the center of the screen. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category ="Combat|Spear", meta = (ClampMin = "100.0"))
 	float SpearThrowTraceDistance = 5000.f;
+
+	/** True when the player is currently holding an ASword in hand. */
+	UPROPERTY(VisibleInstanceOnly, Replicated, BlueprintReadOnly, Category ="Combat|Sword")
+	bool bHasSwordEquipped = false;
+
+	/** True while holding Block (RMB) with a sword equipped. */
+	UPROPERTY(VisibleInstanceOnly, ReplicatedUsing = OnRep_IsBlockingSword, BlueprintReadOnly, Category ="Combat|Sword")
+	bool bIsBlockingSword = false;
+
+	/** True while a sword attack montage is active. */
+	UPROPERTY(VisibleInstanceOnly, Replicated, BlueprintReadOnly, Category ="Combat|Sword")
+	bool bIsAttackingSword = false;
+
+	/** True while staggered after a sword strike is blocked. */
+	UPROPERTY(VisibleInstanceOnly, Replicated, BlueprintReadOnly, Category ="Combat|Sword")
+	bool bIsStunned = false;
+
+	/** Sword Combo Attack 1 montage (Arms slot). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category ="Combat|Sword")
+	TObjectPtr<UAnimMontage> SwordAttack1Montage = nullptr;
+
+	/** Sword Combo Attack 2 montage (Arms slot). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category ="Combat|Sword")
+	TObjectPtr<UAnimMontage> SwordAttack2Montage = nullptr;
+
+	/** Sword Guard/Block loop montage (Arms slot). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category ="Combat|Sword")
+	TObjectPtr<UAnimMontage> SwordBlockMontage = nullptr;
+
+	/** Stun/recoil montage played on the attacker when their hit is blocked (Arms slot). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category ="Combat|Sword")
+	TObjectPtr<UAnimMontage> SwordStunMontage = nullptr;
+
+	/** Seconds into a sword swing when the hit sweep executes. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category ="Combat|Sword", meta = (ClampMin = "0.05"))
+	float SwordHitDelay = 0.35f;
+
+	/** Seconds into Attack 1 when the combo window opens / chains into Attack 2. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category ="Combat|Sword", meta = (ClampMin = "0.1"))
+	float SwordComboChainTime = 0.85f;
+
+	/** Seconds after Attack 1 finishes before the combo resets back to Attack 1. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category ="Combat|Sword", meta = (ClampMin = "0.1"))
+	float SwordComboResetDelay = 0.65f;
 	
 public:
 	AHuntOrDieCharacter();
@@ -245,6 +290,15 @@ protected:
 	void MulticastPlaySpearThrowMontage();
 
 	UFUNCTION(Server, Reliable)
+	void ServerSetBlockingSword(bool bNewBlocking);
+
+	UFUNCTION(Server, Reliable)
+	void ServerStartSwordAttack();
+
+	UFUNCTION(NetMulticast, Reliable)
+	void MulticastPlaySwordMontage(UAnimMontage* MontageToPlay, float PlayRate = 1.0f);
+
+	UFUNCTION(Server, Reliable)
 	void ServerSetSprinting(bool bNewSprinting);
 
 	UFUNCTION()
@@ -255,6 +309,9 @@ protected:
 
 	UFUNCTION()
 	void OnRep_IsAimingSpear();
+
+	UFUNCTION()
+	void OnRep_IsBlockingSword();
 
 	/**
 	 * Selects one of the 5 hotbar slots (0-based index 0..4):
@@ -297,6 +354,22 @@ private:
 
 	void FinishSpearThrowServer();
 	void UpdateSpearAimMontagePlayback(bool bShouldPlay);
+
+	int32 SwordComboStep = 0;
+	bool bQueuedNextSwordCombo = false;
+	bool bSwordComboWindowOpen = false;
+	FTimerHandle SwordHitTimerHandle;
+	FTimerHandle SwordComboChainTimerHandle;
+	FTimerHandle SwordComboResetTimerHandle;
+	FTimerHandle SwordStunTimerHandle;
+
+	void PlaySwordAttackStepServer(int32 Step);
+	void ExecuteSwordHitCheckServer();
+	void HandleSwordComboChainPointServer();
+	void ResetSwordComboServer();
+	void ClearSwordStunServer();
+	void ClearSwordTimersServer();
+	void UpdateSwordBlockMontagePlayback(bool bShouldPlay);
 
 protected:
 
@@ -350,6 +423,18 @@ public:
 
 	UFUNCTION(BlueprintPure, Category="Combat|Spear")
 	bool IsThrowingSpear() const { return bIsThrowingSpear; }
+
+	UFUNCTION(BlueprintPure, Category="Combat|Sword")
+	bool HasSwordEquipped() const { return bHasSwordEquipped; }
+
+	UFUNCTION(BlueprintPure, Category="Combat|Sword")
+	bool IsBlockingSword() const { return bIsBlockingSword; }
+
+	UFUNCTION(BlueprintPure, Category="Combat|Sword")
+	bool IsAttackingSword() const { return bIsAttackingSword; }
+
+	UFUNCTION(BlueprintPure, Category="Combat|Sword")
+	bool IsStunned() const { return bIsStunned; }
 
 	UPROPERTY(BlueprintAssignable, Category="Inventory|Events")
 	FOnHotbarSlotSelected OnHotbarSlotSelected;

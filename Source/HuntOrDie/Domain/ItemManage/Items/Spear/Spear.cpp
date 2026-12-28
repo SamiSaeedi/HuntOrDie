@@ -1,11 +1,15 @@
 #include "Spear.h"
+#include "Components/PrimitiveComponent.h"
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Domain/Character/PlayerComponent/PlayerCombatComponent/PlayerCombatComponent.h"
+#include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "HuntOrDieCharacter.h"
 #include "Net/UnrealNetwork.h"
+#include "NiagaraComponent.h"
+#include "TimerManager.h"
 
 ASpear::ASpear()
 {
@@ -21,6 +25,10 @@ ASpear::ASpear()
 	ProjectileMovement->bRotationFollowsVelocity = false;
 	ProjectileMovement->bShouldBounce = false;
 	ProjectileMovement->ProjectileGravityScale = 0.45f;
+
+	ThrowTrailVFX = CreateDefaultSubobject<UNiagaraComponent>(TEXT("ThrowTrailVFX"));
+	ThrowTrailVFX->SetupAttachment(ItemMesh);
+	ThrowTrailVFX->bAutoActivate = false;
 }
 
 void ASpear::BeginPlay()
@@ -35,6 +43,10 @@ void ASpear::BeginPlay()
 	if (bIsThrownProjectile)
 	{
 		ApplyThrownProjectileState();
+	}
+	else if (bIsPhysicsDroppedAfterHit)
+	{
+		ApplyDroppedPhysicsState();
 	}
 	else if (bIsStuckInWorld)
 	{
@@ -59,6 +71,7 @@ void ASpear::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimePr
 
 	DOREPLIFETIME(ASpear, bIsThrownProjectile);
 	DOREPLIFETIME(ASpear, bIsStuckInWorld);
+	DOREPLIFETIME(ASpear, bIsPhysicsDroppedAfterHit);
 }
 
 bool ASpear::CanBePickedUpBy(const AActor* PickingUpActor) const
@@ -81,6 +94,7 @@ void ASpear::LaunchAsProjectile(const FVector& LaunchDirection, AActor* ThrowerA
 	bIdleMotionEnabled = false;
 	bIsThrownProjectile = true;
 	bIsStuckInWorld = false;
+	bIsPhysicsDroppedAfterHit = false;
 
 	SetOwner(ThrowerActor);
 	SetInstigator(Cast<APawn>(ThrowerActor));
@@ -121,6 +135,10 @@ void ASpear::OnRep_SpearProjectileState()
 	{
 		ApplyThrownProjectileState();
 	}
+	else if (bIsPhysicsDroppedAfterHit)
+	{
+		ApplyDroppedPhysicsState();
+	}
 	else if (bIsStuckInWorld)
 	{
 		ApplyStuckWorldState();
@@ -134,15 +152,25 @@ void ASpear::HandleProjectileStop(const FHitResult& ImpactResult)
 		return;
 	}
 
+	bool bHitCharacter = false;
 	if (AActor* HitActor = ImpactResult.GetActor())
 	{
 		if (HitActor != GetInstigator())
 		{
-			if (AHuntOrDieCharacter* HitCharacter = Cast<AHuntOrDieCharacter>(HitActor))
+			if (APawn* HitPawn = Cast<APawn>(HitActor))
 			{
-				if (UPlayerCombatComponent* CombatComp = HitCharacter->FindComponentByClass<UPlayerCombatComponent>())
+				bHitCharacter = true;
+				if (AHuntOrDieCharacter* HitCharacter = Cast<AHuntOrDieCharacter>(HitPawn))
 				{
-					CombatComp->ReceiveDamage(SpearDamage);
+					if (UPlayerCombatComponent* CombatComp = HitCharacter->FindComponentByClass<UPlayerCombatComponent>())
+					{
+						CombatComp->ReceiveDamage(SpearDamage);
+					}
+				}
+
+				if (UPrimitiveComponent* HitComp = ImpactResult.GetComponent())
+				{
+					AttachToComponent(HitComp, FAttachmentTransformRules::KeepWorldTransform, ImpactResult.BoneName);
 				}
 			}
 		}
@@ -150,16 +178,56 @@ void ASpear::HandleProjectileStop(const FHitResult& ImpactResult)
 
 	bIsThrownProjectile = false;
 	bIsStuckInWorld = true;
+	bIsPhysicsDroppedAfterHit = false;
 	SetOwner(nullptr);
 	SetInstigator(nullptr);
 
 	ApplyStuckWorldState();
+
+	if (bHitCharacter)
+	{
+		if (StickBeforeDropDelay <= 0.f)
+		{
+			DropSpearWithPhysicsServer();
+		}
+		else if (UWorld* World = GetWorld())
+		{
+			World->GetTimerManager().SetTimer(
+				StickDropTimerHandle,
+				this,
+				&ASpear::DropSpearWithPhysicsServer,
+				StickBeforeDropDelay,
+				false
+			);
+		}
+	}
+}
+
+void ASpear::DropSpearWithPhysicsServer()
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+	bIsStuckInWorld = false;
+	bIsPhysicsDroppedAfterHit = true;
+	bIsDropped = true;
+	SetReplicateMovement(true);
+
+	ApplyDroppedPhysicsState();
 }
 
 void ASpear::ApplyThrownProjectileState()
 {
 	SetIdleMotionEnabled(false);
 	SetWorldPickupCollisionEnabled(false);
+
+	if (ThrowTrailVFX != nullptr && ThrowTrailVFX->GetAsset() != nullptr)
+	{
+		ThrowTrailVFX->Activate(true);
+	}
 
 	if (ItemMesh != nullptr)
 	{
@@ -183,6 +251,11 @@ void ASpear::ApplyStuckWorldState()
 	SetActorTickEnabled(false);
 	SetIdleMotionEnabled(false);
 
+	if (ThrowTrailVFX != nullptr)
+	{
+		ThrowTrailVFX->Deactivate();
+	}
+
 	if (ProjectileMovement != nullptr)
 	{
 		ProjectileMovement->StopMovementImmediately();
@@ -196,6 +269,44 @@ void ASpear::ApplyStuckWorldState()
 		ItemMesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 		ItemMesh->SetCollisionResponseToAllChannels(ECR_Ignore);
 		ItemMesh->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+	}
+
+	if (InteractionSphere != nullptr)
+	{
+		InteractionSphere->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+		InteractionSphere->SetCollisionResponseToAllChannels(ECR_Ignore);
+		InteractionSphere->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+		InteractionSphere->SetCollisionResponseToChannel(ECC_Pawn, ECR_Overlap);
+	}
+}
+
+void ASpear::ApplyDroppedPhysicsState()
+{
+	DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+	SetActorTickEnabled(false);
+	SetIdleMotionEnabled(false);
+
+	if (ThrowTrailVFX != nullptr)
+	{
+		ThrowTrailVFX->Deactivate();
+	}
+
+	if (ProjectileMovement != nullptr)
+	{
+		ProjectileMovement->StopMovementImmediately();
+		ProjectileMovement->Deactivate();
+	}
+
+	if (ItemMesh != nullptr)
+	{
+		ItemMesh->SetCollisionObjectType(ECC_PhysicsBody);
+		ItemMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		ItemMesh->SetCollisionResponseToAllChannels(ECR_Ignore);
+		ItemMesh->SetCollisionResponseToChannel(ECC_WorldStatic, ECR_Block);
+		ItemMesh->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Block);
+		ItemMesh->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+		ItemMesh->SetEnableGravity(HasAuthority());
+		ItemMesh->SetSimulatePhysics(HasAuthority());
 	}
 
 	if (InteractionSphere != nullptr)

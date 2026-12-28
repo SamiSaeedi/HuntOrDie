@@ -16,6 +16,7 @@
 #include "Domain/ItemManage/Items/RawMeat/RawMeat.h"
 #include "Domain/ItemManage/Items/Sausage/Sausage.h"
 #include "Domain/ItemManage/Items/Spear/Spear.h"
+#include "Domain/ItemManage/Items/Sword/Sword.h"
 #include "Domain/ItemManage/PickupAble/Pickupable.h"
 #include "Engine/World.h"
 #include "EnhancedInputComponent.h"
@@ -121,6 +122,10 @@ void AHuntOrDieCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 	DOREPLIFETIME(AHuntOrDieCharacter, bHasSpearEquipped);
 	DOREPLIFETIME(AHuntOrDieCharacter, bIsAimingSpear);
 	DOREPLIFETIME(AHuntOrDieCharacter, bIsThrowingSpear);
+	DOREPLIFETIME(AHuntOrDieCharacter, bHasSwordEquipped);
+	DOREPLIFETIME(AHuntOrDieCharacter, bIsBlockingSword);
+	DOREPLIFETIME(AHuntOrDieCharacter, bIsAttackingSword);
+	DOREPLIFETIME(AHuntOrDieCharacter, bIsStunned);
 }
 
 void AHuntOrDieCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -416,7 +421,11 @@ void AHuntOrDieCharacter::HandleUseItemServer(int32 ClampedIndex)
 		}
 
 		CurrentHeldActor = nullptr;
-		CurrentHeldItemData = nullptr;
+		if (ASword* EquippedSword = Cast<ASword>(CurrentHeldActor))
+	{
+		EquippedSword->MulticastSetSlashTrailActive(false);
+	}
+	CurrentHeldItemData = nullptr;
 		CurrentHeldSlotIndex = INDEX_NONE;
 		return;
 	}
@@ -447,7 +456,11 @@ void AHuntOrDieCharacter::HandleUseItemServer(int32 ClampedIndex)
 		}
 		CurrentHeldActor->Destroy();
 		CurrentHeldActor = nullptr;
-		CurrentHeldItemData = nullptr;
+		if (ASword* EquippedSword = Cast<ASword>(CurrentHeldActor))
+	{
+		EquippedSword->MulticastSetSlashTrailActive(false);
+	}
+	CurrentHeldItemData = nullptr;
 		CurrentHeldSlotIndex = INDEX_NONE;
 		bCurrentHeldConsumed = false;
 	}
@@ -539,6 +552,11 @@ void AHuntOrDieCharacter::UnequipCurrentHeldItemServer()
 	}
 
 	const bool bWasAiming = bIsAimingSpear;
+	const bool bWasBlocking = bIsBlockingSword;
+	if (ASword* EquippedSword = Cast<ASword>(CurrentHeldActor))
+	{
+		EquippedSword->MulticastSetSlashTrailActive(false);
+	}
 	CurrentHeldItemData = nullptr;
 	CurrentHeldSlotIndex = INDEX_NONE;
 	bCurrentHeldConsumed = false;
@@ -546,12 +564,23 @@ void AHuntOrDieCharacter::UnequipCurrentHeldItemServer()
 	bIsAimingSpear = false;
 	bIsThrowingSpear = false;
 	bThrowReleasedThisSwing = false;
+	bHasSwordEquipped = false;
+	bIsBlockingSword = false;
+	bIsAttackingSword = false;
+	SwordComboStep = 0;
+	bQueuedNextSwordCombo = false;
+	bSwordComboWindowOpen = false;
+	ClearSwordTimersServer();
 
 	if (bWasAiming)
 	{
 		OnSpearAimStateChanged.Broadcast(false);
 		OnBP_SpearAimChanged(false);
 		UpdateSpearAimMontagePlayback(false);
+	}
+	if (bWasBlocking)
+	{
+		UpdateSwordBlockMontagePlayback(false);
 	}
 
 	if (UWorld* World = GetWorld())
@@ -580,10 +609,19 @@ void AHuntOrDieCharacter::SpawnAndAttachHeldItem(UItemDataAsset* ItemData)
 
 	CurrentHeldActor = SpawnedActor;
 	bHasSpearEquipped = SpawnedActor->IsA<ASpear>();
+	bHasSwordEquipped = SpawnedActor->IsA<ASword>();
 	if (!bHasSpearEquipped)
 	{
 		bIsAimingSpear = false;
 		bIsThrowingSpear = false;
+	}
+	if (!bHasSwordEquipped)
+	{
+		bIsBlockingSword = false;
+		bIsAttackingSword = false;
+		SwordComboStep = 0;
+		bQueuedNextSwordCombo = false;
+		bSwordComboWindowOpen = false;
 	}
 
 	if (AEquipItem* EquipItem = Cast<AEquipItem>(SpawnedActor))
@@ -721,35 +759,57 @@ void AHuntOrDieCharacter::HandlePlayerDeath()
 
 void AHuntOrDieCharacter::StartAim()
 {
-	if (!bHasSpearEquipped || bIsThrowingSpear || bIsAimingSpear)
+	if (bHasSpearEquipped)
 	{
+		if (bIsThrowingSpear || bIsAimingSpear)
+		{
+			return;
+		}
+
+		bIsAimingSpear = true;
+		OnSpearAimStateChanged.Broadcast(true);
+		OnBP_SpearAimChanged(true);
+		UpdateSpearAimMontagePlayback(true);
+		if (!HasAuthority())
+		{
+			ServerSetAimingSpear(true);
+		}
 		return;
 	}
 
-	bIsAimingSpear = true;
-	OnSpearAimStateChanged.Broadcast(true);
-	OnBP_SpearAimChanged(true);
-	UpdateSpearAimMontagePlayback(true);
-	if (!HasAuthority())
+	if (bHasSwordEquipped && !bIsAttackingSword && !bIsStunned && !bIsBlockingSword)
 	{
-		ServerSetAimingSpear(true);
+		bIsBlockingSword = true;
+		UpdateSwordBlockMontagePlayback(true);
+		if (!HasAuthority())
+		{
+			ServerSetBlockingSword(true);
+		}
 	}
 }
 
 void AHuntOrDieCharacter::StopAim()
 {
-	if (!bIsAimingSpear)
+	if (bIsAimingSpear)
 	{
-		return;
+		bIsAimingSpear = false;
+		OnSpearAimStateChanged.Broadcast(false);
+		OnBP_SpearAimChanged(false);
+		UpdateSpearAimMontagePlayback(false);
+		if (!HasAuthority())
+		{
+			ServerSetAimingSpear(false);
+		}
 	}
 
-	bIsAimingSpear = false;
-	OnSpearAimStateChanged.Broadcast(false);
-	OnBP_SpearAimChanged(false);
-	UpdateSpearAimMontagePlayback(false);
-	if (!HasAuthority())
+	if (bIsBlockingSword)
 	{
-		ServerSetAimingSpear(false);
+		bIsBlockingSword = false;
+		UpdateSwordBlockMontagePlayback(false);
+		if (!HasAuthority())
+		{
+			ServerSetBlockingSword(false);
+		}
 	}
 }
 
@@ -797,26 +857,35 @@ void AHuntOrDieCharacter::UpdateSpearAimMontagePlayback(bool bShouldPlay)
 
 void AHuntOrDieCharacter::DoAttack()
 {
-	if (!bHasSpearEquipped || bIsThrowingSpear)
+	if (bHasSpearEquipped)
 	{
+		if (bIsThrowingSpear)
+		{
+			return;
+		}
+
+		FVector AimOrigin = GetActorLocation();
+		FVector AimDirection = GetActorForwardVector();
+		if (FirstPersonCameraComponent != nullptr)
+		{
+			AimOrigin = FirstPersonCameraComponent->GetComponentLocation();
+			AimDirection = FirstPersonCameraComponent->GetForwardVector();
+		}
+		else
+		{
+			FRotator EyesRot;
+			GetActorEyesViewPoint(AimOrigin, EyesRot);
+			AimDirection = EyesRot.Vector();
+		}
+
+		ServerStartSpearThrow(AimOrigin, AimDirection);
 		return;
 	}
 
-	FVector AimOrigin = GetActorLocation();
-	FVector AimDirection = GetActorForwardVector();
-	if (FirstPersonCameraComponent != nullptr)
+	if (bHasSwordEquipped && !bIsStunned && !bIsBlockingSword)
 	{
-		AimOrigin = FirstPersonCameraComponent->GetComponentLocation();
-		AimDirection = FirstPersonCameraComponent->GetForwardVector();
+		ServerStartSwordAttack();
 	}
-	else
-	{
-		FRotator EyesRot;
-		GetActorEyesViewPoint(AimOrigin, EyesRot);
-		AimDirection = EyesRot.Vector();
-	}
-
-	ServerStartSpearThrow(AimOrigin, AimDirection);
 }
 
 void AHuntOrDieCharacter::ServerStartSpearThrow_Implementation(FVector_NetQuantize AimOrigin, FVector_NetQuantizeNormal AimDirection)
@@ -948,6 +1017,10 @@ void AHuntOrDieCharacter::ExecuteSpearThrowRelease()
 		CurrentHeldActor = nullptr;
 	}
 
+	if (ASword* EquippedSword = Cast<ASword>(CurrentHeldActor))
+	{
+		EquippedSword->MulticastSetSlashTrailActive(false);
+	}
 	CurrentHeldItemData = nullptr;
 	CurrentHeldSlotIndex = INDEX_NONE;
 }
@@ -966,6 +1039,291 @@ void AHuntOrDieCharacter::FinishSpearThrowServer()
 
 	bIsThrowingSpear = false;
 	bThrowReleasedThisSwing = false;
+}
+
+void AHuntOrDieCharacter::ServerSetBlockingSword_Implementation(bool bNewBlocking)
+{
+	const bool bTargetBlocking = bNewBlocking && bHasSwordEquipped && !bIsAttackingSword && !bIsStunned;
+	if (bIsBlockingSword != bTargetBlocking)
+	{
+		bIsBlockingSword = bTargetBlocking;
+		UpdateSwordBlockMontagePlayback(bIsBlockingSword);
+	}
+}
+
+void AHuntOrDieCharacter::OnRep_IsBlockingSword()
+{
+	UpdateSwordBlockMontagePlayback(bIsBlockingSword);
+}
+
+void AHuntOrDieCharacter::UpdateSwordBlockMontagePlayback(bool bShouldPlay)
+{
+	if (SwordBlockMontage == nullptr || GetMesh() == nullptr)
+	{
+		return;
+	}
+
+	if (UAnimInstance* AnimInst = GetMesh()->GetAnimInstance())
+	{
+		if (bShouldPlay)
+		{
+			if (!AnimInst->Montage_IsPlaying(SwordBlockMontage))
+			{
+				AnimInst->Montage_Play(SwordBlockMontage, 1.0f);
+			}
+		}
+		else if (AnimInst->Montage_IsPlaying(SwordBlockMontage))
+		{
+			AnimInst->Montage_Stop(0.15f, SwordBlockMontage);
+		}
+	}
+}
+
+void AHuntOrDieCharacter::ServerStartSwordAttack_Implementation()
+{
+	if (!HasAuthority() || !bHasSwordEquipped || bIsStunned || bIsBlockingSword)
+	{
+		return;
+	}
+
+	if (bIsAttackingSword)
+	{
+		if (SwordComboStep == 1)
+		{
+			bQueuedNextSwordCombo = true;
+		}
+		return;
+	}
+
+	const int32 NextStep = (SwordComboStep == 1 && bSwordComboWindowOpen) ? 2 : 1;
+	PlaySwordAttackStepServer(NextStep);
+}
+
+void AHuntOrDieCharacter::PlaySwordAttackStepServer(int32 Step)
+{
+	if (!HasAuthority() || !bHasSwordEquipped || bIsStunned)
+	{
+		return;
+	}
+
+	ClearSwordTimersServer();
+
+	bIsAttackingSword = true;
+	SwordComboStep = Step;
+	bQueuedNextSwordCombo = false;
+	bSwordComboWindowOpen = false;
+
+	ASword* EquippedSword = Cast<ASword>(CurrentHeldActor);
+	UAnimMontage* MontageToPlay = (Step == 2) ? SwordAttack2Montage : SwordAttack1Montage;
+	if (MontageToPlay != nullptr)
+	{
+		MulticastPlaySwordMontage(MontageToPlay, 1.25f);
+	}
+	if (EquippedSword != nullptr)
+	{
+		EquippedSword->MulticastSetSlashTrailActive(true);
+	}
+
+	const float ChainTime = (EquippedSword != nullptr) ? EquippedSword->GetAttackCooldown() : SwordComboChainTime;
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().SetTimer(
+			SwordHitTimerHandle,
+			this,
+			&AHuntOrDieCharacter::ExecuteSwordHitCheckServer,
+			FMath::Max(0.05f, SwordHitDelay),
+			false
+		);
+
+		World->GetTimerManager().SetTimer(
+			SwordComboChainTimerHandle,
+			this,
+			&AHuntOrDieCharacter::HandleSwordComboChainPointServer,
+			FMath::Max(0.15f, ChainTime),
+			false
+		);
+	}
+}
+
+void AHuntOrDieCharacter::MulticastPlaySwordMontage_Implementation(UAnimMontage* MontageToPlay, float PlayRate)
+{
+	if (MontageToPlay == nullptr || GetMesh() == nullptr)
+	{
+		return;
+	}
+
+	if (UAnimInstance* AnimInst = GetMesh()->GetAnimInstance())
+	{
+		AnimInst->Montage_Play(MontageToPlay, PlayRate);
+	}
+}
+
+void AHuntOrDieCharacter::ExecuteSwordHitCheckServer()
+{
+	if (!HasAuthority() || !bHasSwordEquipped || !bIsAttackingSword || bIsStunned)
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	const ASword* EquippedSword = Cast<ASword>(CurrentHeldActor);
+	if (World == nullptr || EquippedSword == nullptr)
+	{
+		return;
+	}
+
+	FVector TraceStart = GetActorLocation();
+	FVector TraceDir = GetBaseAimRotation().Vector();
+	if (FirstPersonCameraComponent != nullptr)
+	{
+		TraceStart = FirstPersonCameraComponent->GetComponentLocation();
+		TraceDir = FirstPersonCameraComponent->GetForwardVector();
+	}
+
+	const FVector TraceEnd = TraceStart + TraceDir * EquippedSword->GetAttackRange();
+	FHitResult HitResult;
+	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(SwordMeleeSweep), false, this);
+	if (CurrentHeldActor != nullptr)
+	{
+		QueryParams.AddIgnoredActor(CurrentHeldActor);
+	}
+
+	const bool bHit = World->SweepSingleByChannel(
+		HitResult,
+		TraceStart,
+		TraceEnd,
+		FQuat::Identity,
+		ECC_Pawn,
+		FCollisionShape::MakeSphere(EquippedSword->GetAttackRadius()),
+		QueryParams
+	);
+
+	if (!bHit)
+	{
+		return;
+	}
+
+	if (AHuntOrDieCharacter* TargetChar = Cast<AHuntOrDieCharacter>(HitResult.GetActor()))
+	{
+		const FVector ToAttacker = (GetActorLocation() - TargetChar->GetActorLocation()).GetSafeNormal2D();
+		float TargetBlockAngle = 120.f;
+		if (const ASword* TargetSword = Cast<ASword>(TargetChar->CurrentHeldActor))
+		{
+			TargetBlockAngle = TargetSword->GetBlockAngle();
+		}
+		const float MinBlockDot = FMath::Cos(FMath::DegreesToRadians(FMath::Clamp(TargetBlockAngle, 10.f, 360.f) * 0.5f));
+		const bool bFacingAttacker = FVector::DotProduct(TargetChar->GetActorForwardVector().GetSafeNormal2D(), ToAttacker) >= MinBlockDot;
+
+		if (TargetChar->IsBlockingSword() && bFacingAttacker)
+		{
+			// Attack was blocked: stagger/stun the attacker (capped at Min(MontageLength, MaxStunDuration))
+			ClearSwordTimersServer();
+			bIsAttackingSword = false;
+			bIsStunned = true;
+			SwordComboStep = 0;
+			bQueuedNextSwordCombo = false;
+			bSwordComboWindowOpen = false;
+
+			if (ASword* AttackerSword = Cast<ASword>(CurrentHeldActor))
+			{
+				AttackerSword->MulticastSetSlashTrailActive(false);
+			}
+			if (ASword* DefenderSword = Cast<ASword>(TargetChar->CurrentHeldActor))
+			{
+				DefenderSword->MulticastPlayBlockImpactVFX();
+			}
+
+			if (SwordStunMontage != nullptr)
+			{
+				MulticastPlaySwordMontage(SwordStunMontage, 1.0f);
+			}
+
+			const float StunMontageLen = (SwordStunMontage != nullptr) ? SwordStunMontage->GetPlayLength() : 1.0f;
+			const float ClampedStunDuration = FMath::Min(StunMontageLen, EquippedSword->GetMaxStunDuration());
+
+			World->GetTimerManager().SetTimer(
+				SwordStunTimerHandle,
+				this,
+				&AHuntOrDieCharacter::ClearSwordStunServer,
+				FMath::Max(0.1f, ClampedStunDuration),
+				false
+			);
+			return;
+		}
+
+		if (UPlayerCombatComponent* TargetCombat = TargetChar->FindComponentByClass<UPlayerCombatComponent>())
+		{
+			const float StrikeDamage = (SwordComboStep == 2) ? EquippedSword->GetCombo2Damage() : EquippedSword->GetCombo1Damage();
+			TargetCombat->ReceiveDamage(StrikeDamage);
+		}
+	}
+}
+
+void AHuntOrDieCharacter::HandleSwordComboChainPointServer()
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	if (ASword* EquippedSword = Cast<ASword>(CurrentHeldActor))
+	{
+		EquippedSword->MulticastSetSlashTrailActive(false);
+	}
+
+	if (SwordComboStep == 1 && bQueuedNextSwordCombo && bHasSwordEquipped && !bIsStunned)
+	{
+		PlaySwordAttackStepServer(2);
+		return;
+	}
+
+	bIsAttackingSword = false;
+
+	if (SwordComboStep == 1 && bHasSwordEquipped && !bIsStunned)
+	{
+		bSwordComboWindowOpen = true;
+		const ASword* EquippedSword = Cast<ASword>(CurrentHeldActor);
+		const float WindowTime = (EquippedSword != nullptr) ? EquippedSword->GetComboWindowTime() : SwordComboResetDelay;
+		if (UWorld* World = GetWorld())
+		{
+			World->GetTimerManager().SetTimer(
+				SwordComboResetTimerHandle,
+				this,
+				&AHuntOrDieCharacter::ResetSwordComboServer,
+				FMath::Max(0.1f, WindowTime),
+				false
+			);
+		}
+	}
+	else
+	{
+		ResetSwordComboServer();
+	}
+}
+
+void AHuntOrDieCharacter::ResetSwordComboServer()
+{
+	SwordComboStep = 0;
+	bQueuedNextSwordCombo = false;
+	bSwordComboWindowOpen = false;
+	bIsAttackingSword = false;
+}
+
+void AHuntOrDieCharacter::ClearSwordStunServer()
+{
+	bIsStunned = false;
+}
+
+void AHuntOrDieCharacter::ClearSwordTimersServer()
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(SwordHitTimerHandle);
+		World->GetTimerManager().ClearTimer(SwordComboChainTimerHandle);
+		World->GetTimerManager().ClearTimer(SwordComboResetTimerHandle);
+		World->GetTimerManager().ClearTimer(SwordStunTimerHandle);
+	}
 }
 
 void AHuntOrDieCharacter::SetOverlappingDeliveryBasket(ASausageDeliveryBasket* NewBasket)
@@ -1038,7 +1396,11 @@ int32 AHuntOrDieCharacter::ConsumeSelectedSausageForDelivery(const ASausageDeliv
 			CurrentHeldActor->Destroy();
 			CurrentHeldActor = nullptr;
 		}
-		CurrentHeldItemData = nullptr;
+		if (ASword* EquippedSword = Cast<ASword>(CurrentHeldActor))
+	{
+		EquippedSword->MulticastSetSlashTrailActive(false);
+	}
+	CurrentHeldItemData = nullptr;
 		CurrentHeldSlotIndex = INDEX_NONE;
 		return 1;
 	}
@@ -1060,7 +1422,11 @@ int32 AHuntOrDieCharacter::ConsumeSelectedSausageForDelivery(const ASausageDeliv
 					}
 					CurrentHeldActor->Destroy();
 					CurrentHeldActor = nullptr;
-					CurrentHeldItemData = nullptr;
+					if (ASword* EquippedSword = Cast<ASword>(CurrentHeldActor))
+	{
+		EquippedSword->MulticastSetSlashTrailActive(false);
+	}
+	CurrentHeldItemData = nullptr;
 					CurrentHeldSlotIndex = INDEX_NONE;
 					bCurrentHeldConsumed = false;
 				}

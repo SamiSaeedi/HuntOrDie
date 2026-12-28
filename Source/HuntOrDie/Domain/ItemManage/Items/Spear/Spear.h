@@ -4,6 +4,7 @@
 #include "../../PickupAble/Pickupable.h"
 #include "Spear.generated.h"
 
+class UNiagaraComponent;
 class UProjectileMovementComponent;
 
 /**
@@ -42,6 +43,10 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
 	TObjectPtr<UProjectileMovementComponent> ProjectileMovement;
 
+	/** Optional Niagara trail VFX attached to the spear mesh (activates while flying). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Spear|VFX")
+	TObjectPtr<UNiagaraComponent> ThrowTrailVFX;
+
 	/** Damage dealt when a thrown spear hits another character. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Spear|Combat", meta = (ClampMin = "0.0"))
 	float SpearDamage = 50.f;
@@ -53,6 +58,10 @@ protected:
 	/** Seconds after being thrown before the spear is automatically destroyed on the server. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Spear|Combat", meta = (ClampMin = "0.1"))
 	float ThrownLifetime = 5.0f;
+
+	/** Seconds the spear remains stuck in a hit character before detaching and dropping with physics. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Spear|Combat", meta = (ClampMin = "0.0"))
+	float StickBeforeDropDelay = 1.0f;
 
 	/** Local rotation offset applied during projectile flight so the +Z spear tip points along +X velocity. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Spear|Visual")
@@ -66,12 +75,20 @@ protected:
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_SpearProjectileState, Category = "Spear|State")
 	bool bIsStuckInWorld = false;
 
+	/** True after a character-stuck spear detaches and drops with physics. */
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_SpearProjectileState, Category = "Spear|State")
+	bool bIsPhysicsDroppedAfterHit = false;
+
+	FTimerHandle StickDropTimerHandle;
+
 	UFUNCTION()
 	void OnRep_SpearProjectileState();
 
 	UFUNCTION()
 	void HandleProjectileStop(const FHitResult& ImpactResult);
 
+	void DropSpearWithPhysicsServer();
 	void ApplyThrownProjectileState();
 	void ApplyStuckWorldState();
+	void ApplyDroppedPhysicsState();
 };
