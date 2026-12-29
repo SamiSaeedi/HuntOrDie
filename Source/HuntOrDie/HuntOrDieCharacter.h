@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Domain/Team/TeamTypes.h"
 #include "GameFramework/Character.h"
 #include "Logging/LogMacros.h"
 #include "HuntOrDieCharacter.generated.h"
@@ -26,6 +27,7 @@ DECLARE_LOG_CATEGORY_EXTERN(LogTemplateCharacter, Log, All);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnHotbarSlotSelected, int32, SlotIndex);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnUseItemTriggered, int32, ActiveSlotIndex);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnDeliveryBasketOverlapChanged, ASausageDeliveryBasket*, Basket);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnWrongTeamBasketFeedback, const FText&, FeedbackMessage);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnSpearAimStateChanged, bool, bIsAiming);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnSpearThrowTriggered);
 
@@ -116,7 +118,7 @@ protected:
 
 	/** Speed added to MaxWalkSpeed while sprinting */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category ="Movement", meta = (ClampMin = "0.0"))
-	float SprintSpeedBoost = 300.f;
+	float SprintSpeedBoost = 250.f;
 
 	/** Cached base MaxWalkSpeed from BeginPlay */
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category ="Movement")
@@ -221,6 +223,10 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category ="Combat|Sword", meta = (ClampMin = "0.1"))
 	float SwordComboChainTime = 0.85f;
 
+	/** Upper-body montage played when consuming a Health or Stamina Energy Drink. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category ="Combat|Consumable")
+	TObjectPtr<UAnimMontage> ConsumeEnergyDrinkMontage = nullptr;
+
 	/** Seconds after Attack 1 finishes before the combo resets back to Attack 1. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category ="Combat|Sword", meta = (ClampMin = "0.1"))
 	float SwordComboResetDelay = 0.65f;
@@ -320,8 +326,25 @@ protected:
 	UFUNCTION(BlueprintCallable, Category="Inventory")
 	void SelectHotbarSlot(int32 SlotIndex);
 
+public:
+	/** Activates a Radial Wheel wedge (0..5): calls Use() on Energy Drink, or equips Meat/Sausage/Weapon. */
+	UFUNCTION(BlueprintCallable, Category="Inventory")
+	void ActivateWheelSlot(int32 SlotIndex);
+
+	/** Consumes an Energy Drink on the server and plays ConsumeEnergyDrinkMontage across clients. */
+	UFUNCTION(BlueprintCallable, Category="Combat|Consumable")
+	void UseEnergyDrink(int32 SlotIndex);
+
+	UFUNCTION(NetMulticast, Reliable)
+	void MulticastPlayConsumeEnergyDrinkMontage();
+
+protected:
+
 	UFUNCTION(Server, Reliable)
 	void ServerSelectHotbarSlot(int32 SlotIndex);
+
+	UFUNCTION(Server, Reliable)
+	void ServerActivateWheelSlot(int32 SlotIndex);
 
 	UFUNCTION(Server, Reliable)
 	void ServerUseItem(int32 SlotIndex);
@@ -337,6 +360,7 @@ protected:
 
 private:
 	void HandleSelectHotbarSlotServer(int32 ClampedIndex);
+	void HandleActivateWheelSlotServer(int32 ClampedIndex);
 	void HandleUseItemServer(int32 ClampedIndex);
 	void HandleSetSprintingServer(bool bNewSprinting);
 	void ApplySprintSpeed(bool bShouldSprint);
@@ -354,6 +378,8 @@ private:
 
 	void FinishSpearThrowServer();
 	void UpdateSpearAimMontagePlayback(bool bShouldPlay);
+	bool IsAirborne() const;
+	UPlayerAttribute* ResolvePlayerAttribute();
 
 	int32 SwordComboStep = 0;
 	bool bQueuedNextSwordCombo = false;
@@ -374,6 +400,7 @@ private:
 protected:
 
 	virtual void BeginPlay() override;
+	virtual void PossessedBy(AController* NewController) override;
 	virtual void Tick(float DeltaTime) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
@@ -435,6 +462,23 @@ public:
 
 	UFUNCTION(BlueprintPure, Category="Combat|Sword")
 	bool IsStunned() const { return bIsStunned; }
+
+	UFUNCTION(BlueprintPure, Category="Team")
+	EHuntOrDieTeam GetTeam() const;
+
+	UFUNCTION(BlueprintPure, Category="Team")
+	bool IsFriendlyTo(const AHuntOrDieCharacter* OtherCharacter) const;
+
+	UFUNCTION(BlueprintPure, Category="Delivery|Team")
+	bool IsOverlappingWrongTeamBasket() const;
+
+	UFUNCTION(Client, Reliable)
+	void ClientNotifyWrongBasket(const FText& FeedbackMessage);
+
+	void NotifyWrongBasketLocal(const FText& FeedbackMessage);
+
+	UPROPERTY(BlueprintAssignable, Category="Delivery|Events")
+	FOnWrongTeamBasketFeedback OnWrongTeamBasketFeedback;
 
 	UPROPERTY(BlueprintAssignable, Category="Inventory|Events")
 	FOnHotbarSlotSelected OnHotbarSlotSelected;

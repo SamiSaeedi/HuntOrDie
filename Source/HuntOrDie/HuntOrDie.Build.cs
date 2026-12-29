@@ -15,14 +15,20 @@ public class HuntOrDie : ModuleRules
 			"InputCore",
 			"EnhancedInput",
 			"AIModule",
+			"NavigationSystem",
 			"StateTreeModule",
 			"GameplayStateTreeModule",
 			"UMG",
 			"Slate",
-			"Niagara"
+			"SlateCore",
+			"Niagara",
+			"OnlineSubsystem",
+			"OnlineSubsystemUtils",
+			"Sockets",
+			"Networking"
 		});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { });
+		PrivateDependencyModuleNames.AddRange(new string[] { "ApplicationCore" });
 
 		PublicIncludePaths.AddRange(new string[] {
 			"HuntOrDie"

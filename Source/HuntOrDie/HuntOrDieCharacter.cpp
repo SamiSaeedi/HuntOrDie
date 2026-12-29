@@ -9,7 +9,9 @@
 #include "Domain/Character/PlayerComponent/InventoryComponent/InventoryComponent.h"
 #include "Domain/Character/PlayerComponent/PlayerAttributeComponent/PlayerAttribute.h"
 #include "Domain/Character/PlayerComponent/PlayerCombatComponent/PlayerCombatComponent.h"
+#include "Domain/Global/Animal/AnimalCharacterBase.h"
 #include "Domain/Global/SausageDeliveryBasket/SausageDeliveryBasket.h"
+#include "Kismet/GameplayStatics.h"
 #include "Domain/ItemManage/EquipItem/EquipItem.h"
 #include "Domain/ItemManage/ItemData/Data/ItemDataAsset.h"
 #include "Domain/ItemManage/Items/EnergyDrink/EnergyDrink.h"
@@ -18,13 +20,20 @@
 #include "Domain/ItemManage/Items/Spear/Spear.h"
 #include "Domain/ItemManage/Items/Sword/Sword.h"
 #include "Domain/ItemManage/PickupAble/Pickupable.h"
+#include "Domain/Team/HuntOrDiePlayerState.h"
+#include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "EnhancedInputComponent.h"
+#include "EnhancedInputSubsystems.h"
+#include "InputAction.h"
 #include "InputActionValue.h"
+#include "InputMappingContext.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "HuntOrDie.h"
+#include "HuntOrDieGameMode.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
+#include "UObject/ConstructorHelpers.h"
 
 AHuntOrDieCharacter::AHuntOrDieCharacter()
 {
@@ -60,12 +69,19 @@ AHuntOrDieCharacter::AHuntOrDieCharacter()
 	GetCapsuleComponent()->SetCapsuleSize(34.0f, 96.0f);
 
 	// Configure character movement
+	GetCharacterMovement()->MaxWalkSpeed = DefaultWalkSpeed;
 	GetCharacterMovement()->BrakingDecelerationFalling = 1500.0f;
 	GetCharacterMovement()->AirControl = 0.5f;
 
 	InventoryComponent = CreateDefaultSubobject<UInventoryComponent>(TEXT("InventoryComponent"));
 	PlayerAttribute = CreateDefaultSubobject<UPlayerAttribute>(TEXT("PlayerAttribute"));
 	PlayerCombatComponent = CreateDefaultSubobject<UPlayerCombatComponent>(TEXT("PlayerCombatComponent"));
+
+	static ConstructorHelpers::FObjectFinder<UInputAction> DefaultSprintAction(TEXT("/Game/Input/Actions/IA_Sprint.IA_Sprint"));
+	if (DefaultSprintAction.Succeeded())
+	{
+		SprintAction = DefaultSprintAction.Object;
+	}
 }
 
 void AHuntOrDieCharacter::BeginPlay()
@@ -74,12 +90,39 @@ void AHuntOrDieCharacter::BeginPlay()
 
 	if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
 	{
-		DefaultWalkSpeed = MoveComp->MaxWalkSpeed;
+		DefaultWalkSpeed = 500.f;
+		MoveComp->MaxWalkSpeed = DefaultWalkSpeed;
 	}
 
-	if (HasAuthority() && PlayerCombatComponent != nullptr)
+	if (PlayerCombatComponent != nullptr)
 	{
-		PlayerCombatComponent->OnPlayerDeath.AddDynamic(this, &AHuntOrDieCharacter::HandlePlayerDeath);
+		PlayerCombatComponent->OnPlayerDeath.AddUniqueDynamic(this, &AHuntOrDieCharacter::HandlePlayerDeath);
+	}
+
+	ResolvePlayerAttribute();
+	UE_LOG(LogHuntOrDie, Log, TEXT("BeginPlay '%s': PlayerAttribute=%s, Stamina=%.1f"),
+		*GetNameSafe(this), *GetNameSafe(PlayerAttribute), PlayerAttribute ? PlayerAttribute->GetStamina() : -1.f);
+
+	if (IsLocallyControlled())
+	{
+		if (const APlayerController* PC = Cast<APlayerController>(GetController()))
+		{
+			if (UEnhancedInputLocalPlayerSubsystem* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer()))
+			{
+				if (SprintAction == nullptr)
+				{
+					SprintAction = LoadObject<UInputAction>(nullptr, TEXT("/Game/Input/Actions/IA_Sprint.IA_Sprint"));
+				}
+				if (SprintAction != nullptr && Subsystem->QueryKeysMappedToAction(SprintAction).Num() == 0)
+				{
+					if (UInputMappingContext* DefaultIMC = LoadObject<UInputMappingContext>(nullptr, TEXT("/Game/Input/IMC_Default.IMC_Default")))
+					{
+						Subsystem->AddMappingContext(DefaultIMC, 0);
+						UE_LOG(LogHuntOrDie, Warning, TEXT("Sprint fix: added IMC_Default because IA_Sprint had 0 mapped keys on '%s'."), *GetNameSafe(this));
+					}
+				}
+			}
+		}
 	}
 }
 
@@ -87,7 +130,8 @@ void AHuntOrDieCharacter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
 
-	if (!HasAuthority() || PlayerAttribute == nullptr)
+	UPlayerAttribute* Attr = ResolvePlayerAttribute();
+	if (!HasAuthority() || Attr == nullptr)
 	{
 		return;
 	}
@@ -97,19 +141,24 @@ void AHuntOrDieCharacter::Tick(float DeltaTime)
 		const bool bIsMoving = GetVelocity().SizeSquared2D() > 1.f;
 		if (bIsMoving)
 		{
-			PlayerAttribute->SetSprinting(true);
-			PlayerAttribute->UpdateStamina(DeltaTime);
+			Attr->SetSprinting(true);
+			Attr->UpdateStamina(DeltaTime);
 
-			if (PlayerAttribute->GetStamina() <= 0.f)
+			if (Attr->GetStamina() <= 0.f)
 			{
 				HandleSetSprintingServer(false);
 			}
 		}
+		else
+		{
+			Attr->SetSprinting(false);
+			Attr->UpdateStamina(DeltaTime);
+		}
 	}
 	else
 	{
-		PlayerAttribute->SetSprinting(false);
-		PlayerAttribute->UpdateStamina(DeltaTime);
+		Attr->SetSprinting(false);
+		Attr->UpdateStamina(DeltaTime);
 	}
 }
 
@@ -153,11 +202,21 @@ void AHuntOrDieCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 		{
 			EnhancedInputComponent->BindAction(UseItemAction, ETriggerEvent::Started, this, &AHuntOrDieCharacter::DoUseItem);
 		}
+		if (SprintAction == nullptr)
+		{
+			SprintAction = LoadObject<UInputAction>(nullptr, TEXT("/Game/Input/Actions/IA_Sprint.IA_Sprint"));
+		}
+
 		if (SprintAction != nullptr)
 		{
 			EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Started, this, &AHuntOrDieCharacter::StartSprint);
 			EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Completed, this, &AHuntOrDieCharacter::StopSprint);
 			EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Canceled, this, &AHuntOrDieCharacter::StopSprint);
+			UE_LOG(LogHuntOrDie, Log, TEXT("'%s': Bound SprintAction '%s'."), *GetNameSafe(this), *GetNameSafe(SprintAction));
+		}
+		else
+		{
+			UE_LOG(LogHuntOrDie, Warning, TEXT("'%s': SprintAction is null in SetupPlayerInputComponent!"), *GetNameSafe(this));
 		}
 		if (AimAction != nullptr)
 		{
@@ -242,17 +301,26 @@ void AHuntOrDieCharacter::DoJumpEnd()
 
 void AHuntOrDieCharacter::DoInteract()
 {
-	if (IsValid(OverlappingDeliveryBasket) && HasSausageSelected())
+	if (IsValid(OverlappingDeliveryBasket))
 	{
-		if (HasAuthority())
+		if (!OverlappingDeliveryBasket->IsSameTeam(this))
 		{
-			OverlappingDeliveryBasket->TryDeliverSausageServer(this);
+			NotifyWrongBasketLocal(OverlappingDeliveryBasket->GetWrongTeamMessage());
+			return;
 		}
-		else
+
+		if (HasSausageSelected())
 		{
-			ServerDeliverSausage(OverlappingDeliveryBasket);
+			if (HasAuthority())
+			{
+				OverlappingDeliveryBasket->TryDeliverSausageServer(this);
+			}
+			else
+			{
+				ServerDeliverSausage(OverlappingDeliveryBasket);
+			}
+			return;
 		}
-		return;
 	}
 
 	if (FirstPersonCameraComponent == nullptr || GetWorld() == nullptr)
@@ -295,12 +363,17 @@ void AHuntOrDieCharacter::DoUseItem()
 
 void AHuntOrDieCharacter::StartSprint()
 {
-	if (PlayerAttribute == nullptr || PlayerAttribute->GetStamina() <= 0.f)
+	UPlayerAttribute* Attr = ResolvePlayerAttribute();
+	if (Attr == nullptr || Attr->GetStamina() <= 0.f)
 	{
+		UE_LOG(LogHuntOrDie, Warning, TEXT("StartSprint blocked on '%s': PlayerAttribute=%s, Stamina=%.2f"),
+			*GetNameSafe(this), *GetNameSafe(Attr), Attr ? Attr->GetStamina() : -1.f);
 		return;
 	}
 
 	ApplySprintSpeed(true);
+	UE_LOG(LogHuntOrDie, Log, TEXT("StartSprint on '%s': MaxWalkSpeed=%.1f, Stamina=%.1f"),
+		*GetNameSafe(this), GetCharacterMovement() ? GetCharacterMovement()->MaxWalkSpeed : -1.f, Attr->GetStamina());
 
 	if (HasAuthority())
 	{
@@ -338,13 +411,14 @@ void AHuntOrDieCharacter::HandleSetSprintingServer(bool bNewSprinting)
 		return;
 	}
 
-	const bool bCanSprint = bNewSprinting && PlayerAttribute != nullptr && PlayerAttribute->GetStamina() > 0.f;
+	UPlayerAttribute* Attr = ResolvePlayerAttribute();
+	const bool bCanSprint = bNewSprinting && Attr != nullptr && Attr->GetStamina() > 0.f;
 	bIsSprinting = bCanSprint;
 	ApplySprintSpeed(bIsSprinting);
 
-	if (PlayerAttribute != nullptr)
+	if (Attr != nullptr)
 	{
-		PlayerAttribute->SetSprinting(bIsSprinting);
+		Attr->SetSprinting(bIsSprinting);
 	}
 }
 
@@ -363,7 +437,7 @@ void AHuntOrDieCharacter::ApplySprintSpeed(bool bShouldSprint)
 
 void AHuntOrDieCharacter::ServerUseItem_Implementation(int32 SlotIndex)
 {
-	const int32 ClampedIndex = FMath::Clamp(SlotIndex, 0, 4);
+	const int32 ClampedIndex = FMath::Clamp(SlotIndex, 0, 5);
 	ActiveHotbarSlotIndex = ClampedIndex;
 	HandleUseItemServer(ClampedIndex);
 }
@@ -468,7 +542,7 @@ void AHuntOrDieCharacter::HandleUseItemServer(int32 ClampedIndex)
 
 void AHuntOrDieCharacter::SelectHotbarSlot(int32 SlotIndex)
 {
-	const int32 ClampedIndex = FMath::Clamp(SlotIndex, 0, 4);
+	const int32 ClampedIndex = FMath::Clamp(SlotIndex, 0, 5);
 	ActiveHotbarSlotIndex = ClampedIndex;
 	OnHotbarSlotSelected.Broadcast(ActiveHotbarSlotIndex);
 
@@ -482,9 +556,125 @@ void AHuntOrDieCharacter::SelectHotbarSlot(int32 SlotIndex)
 	}
 }
 
+void AHuntOrDieCharacter::ActivateWheelSlot(int32 SlotIndex)
+{
+	const int32 ClampedIndex = FMath::Clamp(SlotIndex, 0, 5);
+	ActiveHotbarSlotIndex = ClampedIndex;
+	OnHotbarSlotSelected.Broadcast(ActiveHotbarSlotIndex);
+
+	if (HasAuthority())
+	{
+		HandleActivateWheelSlotServer(ClampedIndex);
+	}
+	else
+	{
+		ServerActivateWheelSlot(ClampedIndex);
+	}
+}
+
+void AHuntOrDieCharacter::ServerActivateWheelSlot_Implementation(int32 SlotIndex)
+{
+	const int32 ClampedIndex = FMath::Clamp(SlotIndex, 0, 5);
+	ActiveHotbarSlotIndex = ClampedIndex;
+	HandleActivateWheelSlotServer(ClampedIndex);
+}
+
+void AHuntOrDieCharacter::UseEnergyDrink(int32 SlotIndex)
+{
+	if (!HasAuthority() || InventoryComponent == nullptr)
+	{
+		return;
+	}
+
+	const TArray<FInventorySlot>& Slots = InventoryComponent->GetSlots();
+	if (!Slots.IsValidIndex(SlotIndex) || Slots[SlotIndex].IsEmpty())
+	{
+		return;
+	}
+
+	UItemDataAsset* ItemData = Slots[SlotIndex].ItemData;
+	if (ItemData == nullptr)
+	{
+		return;
+	}
+
+	if (CurrentHeldSlotIndex == SlotIndex)
+	{
+		bCurrentHeldConsumed = true;
+		UnequipCurrentHeldItemServer();
+	}
+
+	if (InventoryComponent->DeductFromSlot(SlotIndex, 1))
+	{
+		if (UWorld* World = GetWorld())
+		{
+			TSubclassOf<AEnergyDrink> DrinkClass = AEnergyDrink::StaticClass();
+			if (ItemData->HeldActorClass != nullptr && ItemData->HeldActorClass->IsChildOf(AEnergyDrink::StaticClass()))
+			{
+				DrinkClass = *ItemData->HeldActorClass;
+			}
+			FActorSpawnParameters Params;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			if (AEnergyDrink* TempDrink = World->SpawnActor<AEnergyDrink>(DrinkClass, GetActorLocation(), FRotator::ZeroRotator, Params))
+			{
+				TempDrink->Consume(this);
+				TempDrink->Destroy();
+			}
+		}
+
+		MulticastPlayConsumeEnergyDrinkMontage();
+		UE_LOG(LogHuntOrDie, Log, TEXT("[HOD-TRACE] UseEnergyDrink: Player='%s', Slot=%d, Item='%s'"),
+			*GetNameSafe(this), SlotIndex, *ItemData->GetName());
+	}
+}
+
+void AHuntOrDieCharacter::MulticastPlayConsumeEnergyDrinkMontage_Implementation()
+{
+	if (ConsumeEnergyDrinkMontage != nullptr && GetMesh() != nullptr)
+	{
+		if (UAnimInstance* AnimInst = GetMesh()->GetAnimInstance())
+		{
+			AnimInst->Montage_Play(ConsumeEnergyDrinkMontage, 1.0f);
+		}
+	}
+}
+
+void AHuntOrDieCharacter::HandleActivateWheelSlotServer(int32 ClampedIndex)
+{
+	if (!HasAuthority() || InventoryComponent == nullptr)
+	{
+		return;
+	}
+
+	const TArray<FInventorySlot>& Slots = InventoryComponent->GetSlots();
+	if (!Slots.IsValidIndex(ClampedIndex) || Slots[ClampedIndex].IsEmpty())
+	{
+		return;
+	}
+
+	UItemDataAsset* ItemData = Slots[ClampedIndex].ItemData;
+	if (ItemData == nullptr)
+	{
+		return;
+	}
+
+	const bool bIsEnergyDrink = (ItemData->ItemType == EItemType::Consumable)
+		|| (ItemData->HeldActorClass != nullptr && ItemData->HeldActorClass->IsChildOf(AEnergyDrink::StaticClass()));
+
+	if (bIsEnergyDrink)
+	{
+		UseEnergyDrink(ClampedIndex);
+		return;
+	}
+
+	UE_LOG(LogHuntOrDie, Log, TEXT("[HOD-TRACE] Wheel Equip Item: Player='%s', Slot=%d, Item='%s'"),
+		*GetNameSafe(this), ClampedIndex, *ItemData->GetName());
+	HandleSelectHotbarSlotServer(ClampedIndex);
+}
+
 void AHuntOrDieCharacter::ServerSelectHotbarSlot_Implementation(int32 SlotIndex)
 {
-	const int32 ClampedIndex = FMath::Clamp(SlotIndex, 0, 4);
+	const int32 ClampedIndex = FMath::Clamp(SlotIndex, 0, 5);
 	ActiveHotbarSlotIndex = ClampedIndex;
 	HandleSelectHotbarSlotServer(ClampedIndex);
 }
@@ -741,19 +931,155 @@ void AHuntOrDieCharacter::ServerTryPickup_Implementation(APickupable* TargetPick
 	}
 }
 
+void AHuntOrDieCharacter::PossessedBy(AController* NewController)
+{
+	Super::PossessedBy(NewController);
+
+	if (!HasAuthority() || NewController == nullptr || InventoryComponent == nullptr)
+	{
+		return;
+	}
+
+	if (AHuntOrDiePlayerState* HDPS = NewController->GetPlayerState<AHuntOrDiePlayerState>())
+	{
+		TArray<FInventorySlot> SavedWeapons;
+		HDPS->ConsumeSavedWeaponsForRespawn(SavedWeapons);
+		if (SavedWeapons.Num() > 0)
+		{
+			for (const FInventorySlot& WeaponSlot : SavedWeapons)
+			{
+				if (WeaponSlot.ItemData != nullptr && WeaponSlot.Quantity > 0)
+				{
+					InventoryComponent->AddItem(WeaponSlot.ItemData, WeaponSlot.Quantity);
+					UE_LOG(LogHuntOrDie, Log, TEXT("[HOD-TRACE] Respawn Restore: Player='%s', RestoredWeapon='%s', Qty=%d"),
+						*HDPS->GetPlayerName(), *WeaponSlot.ItemData->GetName(), WeaponSlot.Quantity);
+				}
+			}
+
+			HandleSelectHotbarSlotServer(0);
+		}
+	}
+}
+
 void AHuntOrDieCharacter::HandlePlayerDeath()
 {
+	// Both server & clients: disable movement/collision and enter ragdoll
+	if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
+	{
+		MoveComp->StopMovementImmediately();
+		MoveComp->DisableMovement();
+	}
+
+	if (UCapsuleComponent* Capsule = GetCapsuleComponent())
+	{
+		Capsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+
+	if (USkeletalMeshComponent* BodyMesh = GetMesh())
+	{
+		if (UAnimInstance* AnimInst = BodyMesh->GetAnimInstance())
+		{
+			AnimInst->StopAllMontages(0.1f);
+		}
+		BodyMesh->SetCollisionProfileName(TEXT("Ragdoll"));
+		BodyMesh->SetSimulatePhysics(true);
+		BodyMesh->SetAllBodiesSimulatePhysics(true);
+		BodyMesh->WakeAllRigidBodies();
+		BodyMesh->bBlendPhysics = true;
+	}
+
+	if (APlayerController* PC = Cast<APlayerController>(GetController()))
+	{
+		if (PC->IsLocalController())
+		{
+			PC->SetIgnoreMoveInput(true);
+			PC->SetIgnoreLookInput(true);
+		}
+	}
+
 	if (!HasAuthority())
 	{
 		return;
 	}
 
-	bCurrentHeldConsumed = true;
+	const FString PlayerLabel = GetPlayerState() ? GetPlayerState()->GetPlayerName() : GetName();
+	UE_LOG(LogHuntOrDie, Log, TEXT("[HOD-TRACE] Death Triggered: Player='%s', Pawn='%s', Loc=%s"),
+		*PlayerLabel, *GetNameSafe(this), *GetActorLocation().ToString());
+
+	bIsSprinting = false;
+	bIsAimingSpear = false;
+	bIsBlockingSword = false;
+	ClearSwordTimersServer();
+
+	// Return any unconsumed held item back to inventory before sorting weapons vs drops
+	bCurrentHeldConsumed = false;
 	UnequipCurrentHeldItemServer();
 
+	TArray<FInventorySlot> PreservedWeapons;
 	if (InventoryComponent != nullptr)
 	{
+		const TArray<FInventorySlot> SlotsSnapshot = InventoryComponent->GetSlots();
+		UWorld* World = GetWorld();
+		const FVector DeathLoc = GetActorLocation();
+
+		for (int32 SlotIdx = 0; SlotIdx < SlotsSnapshot.Num(); ++SlotIdx)
+		{
+			const FInventorySlot& Slot = SlotsSnapshot[SlotIdx];
+			if (Slot.IsEmpty())
+			{
+				continue;
+			}
+
+			if (Slot.ItemData->ItemType == EItemType::Weapon)
+			{
+				PreservedWeapons.Add(Slot);
+				UE_LOG(LogHuntOrDie, Log, TEXT("[HOD-TRACE] Death Preserve Weapon: Player='%s', Slot=%d, Item='%s', Qty=%d"),
+					*PlayerLabel, SlotIdx, *Slot.ItemData->GetName(), Slot.Quantity);
+			}
+			else
+			{
+				if (World != nullptr)
+				{
+					TSubclassOf<APickupable> DropClass = APickupable::StaticClass();
+					if (Slot.ItemData->HeldActorClass != nullptr && Slot.ItemData->HeldActorClass->IsChildOf(APickupable::StaticClass()))
+					{
+						DropClass = *Slot.ItemData->HeldActorClass;
+					}
+
+					const float AngleRad = FMath::FRandRange(0.f, 2.f * PI);
+					const float Radius = FMath::FRandRange(25.f, 65.f);
+					const FVector SpawnLoc = DeathLoc + FVector(FMath::Cos(AngleRad) * Radius, FMath::Sin(AngleRad) * Radius, 35.f);
+					const FRotator SpawnRot(0.f, FMath::FRandRange(0.f, 360.f), 0.f);
+
+					FActorSpawnParameters SpawnParams;
+					SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+					if (APickupable* Dropped = World->SpawnActor<APickupable>(DropClass, SpawnLoc, SpawnRot, SpawnParams))
+					{
+						Dropped->InitializeDroppedPickup(Slot.ItemData, Slot.Quantity);
+						UE_LOG(LogHuntOrDie, Log, TEXT("[HOD-TRACE] Death Drop Item: Player='%s', Slot=%d, Item='%s', Type=%d, Qty=%d, Class='%s', Loc=%s"),
+							*PlayerLabel, SlotIdx, *Slot.ItemData->GetName(), static_cast<int32>(Slot.ItemData->ItemType),
+							Slot.Quantity, *GetNameSafe(DropClass.Get()), *SpawnLoc.ToString());
+					}
+				}
+
+				InventoryComponent->DeductFromSlot(SlotIdx, Slot.Quantity);
+			}
+		}
+
 		InventoryComponent->ClearInventory();
+	}
+
+	if (AHuntOrDiePlayerState* HDPS = GetPlayerState<AHuntOrDiePlayerState>())
+	{
+		HDPS->SaveWeaponsForRespawn(PreservedWeapons);
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		if (AHuntOrDieGameMode* GM = World->GetAuthGameMode<AHuntOrDieGameMode>())
+		{
+			GM->NotifyPlayerDied(GetController());
+		}
 	}
 }
 
@@ -857,6 +1183,11 @@ void AHuntOrDieCharacter::UpdateSpearAimMontagePlayback(bool bShouldPlay)
 
 void AHuntOrDieCharacter::DoAttack()
 {
+	if (IsAirborne())
+	{
+		return;
+	}
+
 	if (bHasSpearEquipped)
 	{
 		if (bIsThrowingSpear)
@@ -890,7 +1221,7 @@ void AHuntOrDieCharacter::DoAttack()
 
 void AHuntOrDieCharacter::ServerStartSpearThrow_Implementation(FVector_NetQuantize AimOrigin, FVector_NetQuantizeNormal AimDirection)
 {
-	if (!HasAuthority() || !bHasSpearEquipped || bIsThrowingSpear || !IsValid(Cast<ASpear>(CurrentHeldActor)))
+	if (!HasAuthority() || !bHasSpearEquipped || bIsThrowingSpear || IsAirborne() || !IsValid(Cast<ASpear>(CurrentHeldActor)))
 	{
 		return;
 	}
@@ -1081,7 +1412,7 @@ void AHuntOrDieCharacter::UpdateSwordBlockMontagePlayback(bool bShouldPlay)
 
 void AHuntOrDieCharacter::ServerStartSwordAttack_Implementation()
 {
-	if (!HasAuthority() || !bHasSwordEquipped || bIsStunned || bIsBlockingSword)
+	if (!HasAuthority() || !bHasSwordEquipped || bIsStunned || bIsBlockingSword || IsAirborne())
 	{
 		return;
 	}
@@ -1201,6 +1532,13 @@ void AHuntOrDieCharacter::ExecuteSwordHitCheckServer()
 
 	if (!bHit)
 	{
+		return;
+	}
+
+	if (AAnimalCharacterBase* TargetAnimal = Cast<AAnimalCharacterBase>(HitResult.GetActor()))
+	{
+		const float StrikeDamage = (SwordComboStep == 2) ? EquippedSword->GetCombo2Damage() : EquippedSword->GetCombo1Damage();
+		UGameplayStatics::ApplyDamage(TargetAnimal, StrikeDamage, GetController(), this, nullptr);
 		return;
 	}
 
@@ -1324,6 +1662,74 @@ void AHuntOrDieCharacter::ClearSwordTimersServer()
 		World->GetTimerManager().ClearTimer(SwordComboResetTimerHandle);
 		World->GetTimerManager().ClearTimer(SwordStunTimerHandle);
 	}
+}
+
+EHuntOrDieTeam AHuntOrDieCharacter::GetTeam() const
+{
+	if (const AHuntOrDiePlayerState* HDPS = GetPlayerState<AHuntOrDiePlayerState>())
+	{
+		return HDPS->GetTeam();
+	}
+	return EHuntOrDieTeam::None;
+}
+
+bool AHuntOrDieCharacter::IsFriendlyTo(const AHuntOrDieCharacter* OtherCharacter) const
+{
+	if (OtherCharacter == nullptr)
+	{
+		return false;
+	}
+
+	const EHuntOrDieTeam MyTeam = GetTeam();
+	return MyTeam != EHuntOrDieTeam::None && MyTeam == OtherCharacter->GetTeam();
+}
+
+bool AHuntOrDieCharacter::IsOverlappingWrongTeamBasket() const
+{
+	return IsValid(OverlappingDeliveryBasket) && !OverlappingDeliveryBasket->IsSameTeam(this);
+}
+
+void AHuntOrDieCharacter::ClientNotifyWrongBasket_Implementation(const FText& FeedbackMessage)
+{
+	NotifyWrongBasketLocal(FeedbackMessage);
+}
+
+void AHuntOrDieCharacter::NotifyWrongBasketLocal(const FText& FeedbackMessage)
+{
+	OnWrongTeamBasketFeedback.Broadcast(FeedbackMessage);
+
+	if (IsLocallyControlled() && GEngine != nullptr)
+	{
+		GEngine->AddOnScreenDebugMessage(
+			static_cast<uint64>(GetUniqueID()) + 9901ULL,
+			2.5f,
+			FColor::Red,
+			FeedbackMessage.ToString()
+		);
+	}
+}
+
+bool AHuntOrDieCharacter::IsAirborne() const
+{
+	return GetCharacterMovement() != nullptr && GetCharacterMovement()->IsFalling();
+}
+
+UPlayerAttribute* AHuntOrDieCharacter::ResolvePlayerAttribute()
+{
+	if (PlayerAttribute == nullptr)
+	{
+		PlayerAttribute = FindComponentByClass<UPlayerAttribute>();
+	}
+	if (PlayerAttribute == nullptr && HasAuthority())
+	{
+		PlayerAttribute = NewObject<UPlayerAttribute>(this, TEXT("PlayerAttribute_Runtime"));
+		if (PlayerAttribute != nullptr)
+		{
+			PlayerAttribute->RegisterComponent();
+			UE_LOG(LogHuntOrDie, Warning, TEXT("Created runtime UPlayerAttribute fallback on '%s'."), *GetNameSafe(this));
+		}
+	}
+	return PlayerAttribute;
 }
 
 void AHuntOrDieCharacter::SetOverlappingDeliveryBasket(ASausageDeliveryBasket* NewBasket)

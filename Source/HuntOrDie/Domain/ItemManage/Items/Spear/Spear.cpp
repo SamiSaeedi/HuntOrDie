@@ -3,10 +3,12 @@
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Domain/Character/PlayerComponent/PlayerCombatComponent/PlayerCombatComponent.h"
+#include "Domain/Global/Animal/AnimalCharacterBase.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "HuntOrDieCharacter.h"
+#include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
 #include "NiagaraComponent.h"
 #include "TimerManager.h"
@@ -166,6 +168,10 @@ void ASpear::HandleProjectileStop(const FHitResult& ImpactResult)
 					{
 						CombatComp->ReceiveDamage(SpearDamage);
 					}
+				}
+				else if (AAnimalCharacterBase* HitAnimal = Cast<AAnimalCharacterBase>(HitPawn))
+				{
+					UGameplayStatics::ApplyDamage(HitAnimal, SpearDamage, GetInstigatorController(), this, nullptr);
 				}
 
 				if (UPrimitiveComponent* HitComp = ImpactResult.GetComponent())
