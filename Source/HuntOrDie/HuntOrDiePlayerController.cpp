@@ -7,7 +7,14 @@
 #include "InputMappingContext.h"
 #include "HuntOrDieCameraManager.h"
 #include "Blueprint/UserWidget.h"
+#include "Domain/Character/PlayerComponent/PlayerCombatComponent/PlayerCombatComponent.h"
+#include "Domain/Network/HuntOrDieSessionSubsystem.h"
+#include "Domain/Team/HuntOrDiePlayerState.h"
+#include "Domain/Widget/HUD/PlayerHUD/PlayerHUD.h"
+#include "Engine/GameInstance.h"
+#include "Engine/World.h"
 #include "HuntOrDie.h"
+#include "HuntOrDieGameMode.h"
 #include "Widgets/Input/SVirtualJoystick.h"
 
 AHuntOrDiePlayerController::AHuntOrDiePlayerController()
@@ -20,7 +27,21 @@ void AHuntOrDiePlayerController::BeginPlay()
 {
 	Super::BeginPlay();
 
-	
+	if (IsLocalPlayerController())
+	{
+		FInputModeGameOnly InputMode;
+		SetInputMode(InputMode);
+		bShowMouseCursor = false;
+
+		if (const UGameInstance* GI = GetGameInstance())
+		{
+			if (const UHuntOrDieSessionSubsystem* Sub = GI->GetSubsystem<UHuntOrDieSessionSubsystem>())
+			{
+				ServerSetChosenDisplayName(Sub->GetLocalPlayerTeamName());
+			}
+		}
+	}
+
 	// only spawn touch controls on local player controllers
 	if (IsLocalPlayerController() && ShouldUseTouchControls())
 	{
@@ -66,11 +87,137 @@ void AHuntOrDiePlayerController::SetupInputComponent()
 			}
 		}
 	}
-	
+
+	if (IsLocalPlayerController() && InputComponent != nullptr)
+	{
+		FInputKeyBinding& PauseBinding = InputComponent->BindKey(PauseMenuKey, IE_Pressed, this, &AHuntOrDiePlayerController::OnPauseKeyPressed);
+		PauseBinding.bConsumeInput = true;
+
+		FInputKeyBinding& WheelPressBinding = InputComponent->BindKey(RadialWheelKey, IE_Pressed, this, &AHuntOrDiePlayerController::OnRadialWheelPressed);
+		WheelPressBinding.bConsumeInput = true;
+
+		FInputKeyBinding& WheelReleaseBinding = InputComponent->BindKey(RadialWheelKey, IE_Released, this, &AHuntOrDiePlayerController::OnRadialWheelReleased);
+		WheelReleaseBinding.bConsumeInput = true;
+	}
 }
 
 bool AHuntOrDiePlayerController::ShouldUseTouchControls() const
 {
 	// are we on a mobile platform? Should we force touch?
 	return SVirtualJoystick::ShouldDisplayTouchInterface() || bForceTouchControls;
+}
+
+void AHuntOrDiePlayerController::ClientOnPlayerDied_Implementation(int32 InitialCountdownSeconds)
+{
+	SetIgnoreMoveInput(true);
+	SetIgnoreLookInput(true);
+
+	if (APlayerHUD* PlayerHUD = GetHUD<APlayerHUD>())
+	{
+		PlayerHUD->ShowDeathCountdown(InitialCountdownSeconds);
+	}
+}
+
+void AHuntOrDiePlayerController::ClientUpdateDeathCountdown_Implementation(int32 SecondsRemaining)
+{
+	if (APlayerHUD* PlayerHUD = GetHUD<APlayerHUD>())
+	{
+		PlayerHUD->ShowDeathCountdown(SecondsRemaining);
+	}
+}
+
+void AHuntOrDiePlayerController::ClientOnPlayerRespawned_Implementation()
+{
+	ResetIgnoreMoveInput();
+	ResetIgnoreLookInput();
+	SetIgnoreMoveInput(false);
+	SetIgnoreLookInput(false);
+
+	FInputModeGameOnly InputMode;
+	SetInputMode(InputMode);
+	bShowMouseCursor = false;
+
+	if (APlayerHUD* PlayerHUD = GetHUD<APlayerHUD>())
+	{
+		PlayerHUD->ShowRespawnedAndRestoreHUD(2.0f);
+	}
+}
+
+void AHuntOrDiePlayerController::ClientNotifyPlayerLeft_Implementation(const FString& Message)
+{
+	if (APlayerHUD* PlayerHUD = GetHUD<APlayerHUD>())
+	{
+		PlayerHUD->ShowPlayerLeftNotice(Message);
+	}
+}
+
+void AHuntOrDiePlayerController::OnPauseKeyPressed()
+{
+	if (APlayerHUD* PlayerHUD = GetHUD<APlayerHUD>())
+	{
+		PlayerHUD->TogglePauseMenu();
+	}
+}
+
+void AHuntOrDiePlayerController::OnRadialWheelPressed()
+{
+	if (APlayerHUD* PlayerHUD = GetHUD<APlayerHUD>())
+	{
+		if (!PlayerHUD->IsPauseMenuOpen())
+		{
+			PlayerHUD->OpenRadialWheel();
+		}
+	}
+}
+
+void AHuntOrDiePlayerController::ServerSetChosenDisplayName_Implementation(const FString& InDisplayName)
+{
+	if (AHuntOrDiePlayerState* HDPS = GetPlayerState<AHuntOrDiePlayerState>())
+	{
+		HDPS->SetChosenDisplayNameServer(InDisplayName);
+	}
+}
+
+void AHuntOrDiePlayerController::OnRadialWheelReleased()
+{
+	if (APlayerHUD* PlayerHUD = GetHUD<APlayerHUD>())
+	{
+		if (PlayerHUD->IsRadialWheelOpen())
+		{
+			PlayerHUD->CloseRadialWheel(true);
+		}
+	}
+}
+
+void AHuntOrDiePlayerController::KillSelf()
+{
+	ServerKillSelf();
+}
+
+void AHuntOrDiePlayerController::ServerKillSelf_Implementation()
+{
+	if (APawn* ControlledPawn = GetPawn())
+	{
+		if (UPlayerCombatComponent* Combat = ControlledPawn->FindComponentByClass<UPlayerCombatComponent>())
+		{
+			UE_LOG(LogHuntOrDie, Log, TEXT("[HOD-TRACE] KillSelf invoked on '%s'"), *GetNameSafe(ControlledPawn));
+			Combat->Die();
+		}
+	}
+}
+
+void AHuntOrDiePlayerController::SetMatchTime(int32 Seconds)
+{
+	ServerSetMatchTime(Seconds);
+}
+
+void AHuntOrDiePlayerController::ServerSetMatchTime_Implementation(int32 Seconds)
+{
+	if (UWorld* World = GetWorld())
+	{
+		if (AHuntOrDieGameMode* GM = World->GetAuthGameMode<AHuntOrDieGameMode>())
+		{
+			GM->DebugSetRemainingMatchSecondsServer(Seconds);
+		}
+	}
 }

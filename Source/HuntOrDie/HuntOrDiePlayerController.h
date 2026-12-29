@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/PlayerController.h"
+#include "InputCoreTypes.h"
 #include "HuntOrDiePlayerController.generated.h"
 
 class UInputMappingContext;
@@ -23,6 +24,41 @@ public:
 
 	/** Constructor */
 	AHuntOrDiePlayerController();
+
+	UFUNCTION(Client, Reliable)
+	void ClientOnPlayerDied(int32 InitialCountdownSeconds);
+
+	UFUNCTION(Client, Reliable)
+	void ClientUpdateDeathCountdown(int32 SecondsRemaining);
+
+	UFUNCTION(Client, Reliable)
+	void ClientOnPlayerRespawned();
+
+	UFUNCTION(Client, Reliable)
+	void ClientNotifyPlayerLeft(const FString& Message);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Input|UI")
+	FKey PauseMenuKey = EKeys::Escape;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Input|UI")
+	FKey RadialWheelKey = EKeys::Tab;
+
+	UFUNCTION(Server, Reliable)
+	void ServerSetChosenDisplayName(const FString& InDisplayName);
+
+	/** Console test command: type `KillSelf` in the console (~) to trigger death & respawn. */
+	UFUNCTION(Exec)
+	void KillSelf();
+
+	UFUNCTION(Server, Reliable)
+	void ServerKillSelf();
+
+	/** Console test command: type `SetMatchTime 3` in the console (~) to jump timer to 3s. */
+	UFUNCTION(Exec)
+	void SetMatchTime(int32 Seconds);
+
+	UFUNCTION(Server, Reliable)
+	void ServerSetMatchTime(int32 Seconds);
 
 protected:
 
@@ -54,4 +90,8 @@ protected:
 
 	/** Returns true if the player should use UMG touch controls */
 	bool ShouldUseTouchControls() const;
+
+	void OnPauseKeyPressed();
+	void OnRadialWheelPressed();
+	void OnRadialWheelReleased();
 };

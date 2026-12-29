@@ -1,6 +1,7 @@
 #include "InventoryComponent.h"
 #include "Domain/ItemManage/ItemData/Data/ItemDataAsset.h"
 #include "GameFramework/Actor.h"
+#include "HuntOrDie.h"
 #include "Net/UnrealNetwork.h"
 
 UInventoryComponent::UInventoryComponent()
@@ -21,10 +22,14 @@ void UInventoryComponent::BeginPlay()
 
 void UInventoryComponent::EnsureHotbarSlots()
 {
-	constexpr int32 NumHotbarSlots = 5;
-	if (Slots.Num() < NumHotbarSlots)
+	constexpr int32 NumWheelSlots = 6;
+	if (Slots.Num() < NumWheelSlots)
 	{
-		Slots.SetNum(NumHotbarSlots);
+		Slots.SetNum(NumWheelSlots);
+	}
+	else if (Slots.Num() > NumWheelSlots)
+	{
+		Slots.SetNum(NumWheelSlots);
 	}
 }
 
@@ -45,24 +50,39 @@ int32 UInventoryComponent::AddItem(UItemDataAsset* ItemData, int32 Quantity)
 
 	EnsureHotbarSlots();
 
-	const int32 SlotStackLimit = FMath::Max(1, ItemData->MaxStackSize);
+	const int32 DefaultCap = (ItemData->ItemID == FName(TEXT("Sword"))) ? 1 : 3;
+	const int32 SlotStackLimit = FMath::Clamp(ItemData->MaxStackSize, 1, DefaultCap == 1 ? 1 : 3);
 	int32 Remaining = Quantity;
 
-	if (ItemData->PreferredSlotIndex >= 0 && ItemData->PreferredSlotIndex < 5)
+	// Resolve dedicated slot 0..5 (0: Sword, 1: Spear, 2: Meat, 3: Sausage, 4: Stamina Drink, 5: Health Drink)
+	int32 TargetSlot = ItemData->PreferredSlotIndex;
+	if (TargetSlot < 0 || TargetSlot >= 6)
 	{
-		FInventorySlot& PreferredSlot = Slots[ItemData->PreferredSlotIndex];
-		if (PreferredSlot.IsEmpty())
+		const FString IdStr = ItemData->ItemID.ToString().ToLower();
+		const FString AssetStr = ItemData->GetName().ToLower();
+		if (IdStr.Contains(TEXT("sword")) || AssetStr.Contains(TEXT("sword"))) TargetSlot = 0;
+		else if (IdStr.Contains(TEXT("spear")) || AssetStr.Contains(TEXT("spear"))) TargetSlot = 1;
+		else if (IdStr.Contains(TEXT("meat")) || AssetStr.Contains(TEXT("meat")) || ItemData->ItemType == EItemType::Resource) TargetSlot = 2;
+		else if (IdStr.Contains(TEXT("sausage")) || AssetStr.Contains(TEXT("sausage")) || ItemData->ItemType == EItemType::Processed) TargetSlot = 3;
+		else if (IdStr.Contains(TEXT("health")) || AssetStr.Contains(TEXT("health"))) TargetSlot = 5;
+		else if (ItemData->ItemType == EItemType::Consumable || IdStr.Contains(TEXT("dilistir")) || IdStr.Contains(TEXT("stamina"))) TargetSlot = 4;
+	}
+
+	if (TargetSlot >= 0 && TargetSlot < 6 && Slots.IsValidIndex(TargetSlot))
+	{
+		FInventorySlot& DedicatedSlot = Slots[TargetSlot];
+		if (DedicatedSlot.IsEmpty())
 		{
 			const int32 AmountToAdd = FMath::Min(Remaining, SlotStackLimit);
-			PreferredSlot.ItemData = ItemData;
-			PreferredSlot.Quantity = AmountToAdd;
-			PreferredSlot.MaxStackSize = SlotStackLimit;
+			DedicatedSlot.ItemData = ItemData;
+			DedicatedSlot.Quantity = AmountToAdd;
+			DedicatedSlot.MaxStackSize = SlotStackLimit;
 			Remaining -= AmountToAdd;
 		}
-		else if (PreferredSlot.ItemData == ItemData && !PreferredSlot.IsFull())
+		else if (DedicatedSlot.ItemData == ItemData && !DedicatedSlot.IsFull())
 		{
-			const int32 AmountToAdd = FMath::Min(Remaining, PreferredSlot.GetRemainingCapacity());
-			PreferredSlot.Quantity += AmountToAdd;
+			const int32 AmountToAdd = FMath::Min(Remaining, DedicatedSlot.GetRemainingCapacity());
+			DedicatedSlot.Quantity += AmountToAdd;
 			Remaining -= AmountToAdd;
 		}
 	}
@@ -78,6 +98,8 @@ int32 UInventoryComponent::AddItem(UItemDataAsset* ItemData, int32 Quantity)
 	const int32 AddedQuantity = Quantity - Remaining;
 	if (AddedQuantity > 0)
 	{
+		UE_LOG(LogHuntOrDie, Log, TEXT("[HOD-TRACE] Inventory AddItem: Owner='%s', Item='%s', Slot=%d, Added=%d"),
+			*GetNameSafe(GetOwner()), *ItemData->GetName(), TargetSlot, AddedQuantity);
 		BroadcastInventoryUpdated();
 	}
 
@@ -299,7 +321,7 @@ int32 UInventoryComponent::AddToNewSlots(UItemDataAsset* ItemData, int32 Remaini
 {
 	int32 Added = 0;
 
-	for (int32 Index = 5; Index < Slots.Num() && RemainingQuantity > 0; ++Index)
+	for (int32 Index = 0; Index < Slots.Num() && RemainingQuantity > 0; ++Index)
 	{
 		if (Slots[Index].IsEmpty())
 		{

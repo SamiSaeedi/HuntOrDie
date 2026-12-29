@@ -34,15 +34,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Visual")
 	TObjectPtr<USkeletalMesh> WorldSkeletalMesh = nullptr;
 
-	/** Ammo rounds granted when this item is an ammo pickup. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ammo", meta = (ClampMin = "0"))
-	int32 AmmoAmount = 0;
-
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Stacking", meta = (ClampMin = "1"))
 	int32 MaxStackSize = 1;
 
-	/** Fixed hotbar slot index (0-1: Weapons, 2: Delester, 3: Meat, 4: Sausage). -1 means any available slot. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Inventory", meta = (ClampMin = "-1", ClampMax = "4"))
+	/** Fixed radial wheel slot index (0: Sword, 1: Spear, 2: Meat, 3: Sausage, 4: Stamina Drink, 5: Health Drink). -1 auto-maps. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Inventory", meta = (ClampMin = "-1", ClampMax = "5"))
 	int32 PreferredSlotIndex = -1;
 
 	/** If true, 1 unit is temporarily deducted from the inventory slot when equipped and returned on unequip if unused. */
@@ -52,4 +48,20 @@ public:
 	/** Optional actor class spawned and attached to the character when this item is equipped. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equip")
 	TSubclassOf<AActor> HeldActorClass = nullptr;
+
+	/** Socket name on the character mesh used to attach this item when equipped/held. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment|Attachment")
+	FName AttachSocketName = FName(TEXT("WeaponSocket"));
+
+	/** Relative location offset applied after snapping to AttachSocketName. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment|Attachment")
+	FVector AttachLocationOffset = FVector::ZeroVector;
+
+	/** Relative rotation offset applied after snapping to AttachSocketName. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment|Attachment")
+	FRotator AttachRotationOffset = FRotator::ZeroRotator;
+
+	/** Relative scale applied after snapping to AttachSocketName. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equipment|Attachment")
+	FVector AttachScale = FVector::OneVector;
 };
