@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Domain/Team/TeamTypes.h"
 #include "GameFramework/Actor.h"
 #include "SausageDeliveryBasket.generated.h"
 
@@ -43,6 +44,16 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Delivery")
 	int32 GetDeliveredSausageCount() const { return DeliveredSausageCount; }
 
+	UFUNCTION(BlueprintPure, Category = "Delivery|Team")
+	EHuntOrDieTeam GetBasketTeam() const { return BasketTeam; }
+
+	UFUNCTION(BlueprintPure, Category = "Delivery|Feedback")
+	const FText& GetWrongTeamMessage() const { return WrongTeamMessage; }
+
+	/** Returns true if Character belongs to this basket's team (or BasketTeam is None). */
+	UFUNCTION(BlueprintPure, Category = "Delivery|Team")
+	bool IsSameTeam(const AHuntOrDieCharacter* Character) const;
+
 	UPROPERTY(BlueprintAssignable, Category = "Delivery|Events")
 	FOnDeliveredCountChanged OnDeliveredCountChanged;
 
@@ -56,6 +67,14 @@ protected:
 	/** Trigger box detecting when players enter or leave delivery range. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
 	TObjectPtr<UBoxComponent> InteractionTrigger;
+
+	/** Team that owns this basket (editable per-instance in the level Details panel). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Replicated, Category = "Delivery|Team")
+	EHuntOrDieTeam BasketTeam = EHuntOrDieTeam::TeamA;
+
+	/** Feedback message shown to players who approach or try to deliver at an opposing team's basket. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Delivery|Feedback")
+	FText WrongTeamMessage = NSLOCTEXT("SausageDelivery", "WrongTeamBasket", "Not your team's basket!");
 
 	/** Optional explicit sausage ItemDataAsset (e.g., DA_Sausage). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Delivery")

@@ -3,6 +3,9 @@
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Domain/ItemManage/ItemData/Data/ItemDataAsset.h"
+#include "Domain/Team/HuntOrDieGameState.h"
+#include "Domain/Team/HuntOrDiePlayerState.h"
+#include "Engine/World.h"
 #include "HuntOrDie.h"
 #include "HuntOrDieCharacter.h"
 #include "Net/UnrealNetwork.h"
@@ -45,6 +48,22 @@ void ASausageDeliveryBasket::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
 	DOREPLIFETIME(ASausageDeliveryBasket, DeliveredSausageCount);
+	DOREPLIFETIME(ASausageDeliveryBasket, BasketTeam);
+}
+
+bool ASausageDeliveryBasket::IsSameTeam(const AHuntOrDieCharacter* Character) const
+{
+	if (Character == nullptr)
+	{
+		return false;
+	}
+
+	if (BasketTeam == EHuntOrDieTeam::None)
+	{
+		return true;
+	}
+
+	return Character->GetTeam() == BasketTeam;
 }
 
 bool ASausageDeliveryBasket::IsSausageItemData(const UItemDataAsset* ItemData) const
@@ -80,6 +99,14 @@ int32 ASausageDeliveryBasket::TryDeliverSausageServer(AHuntOrDieCharacter* Chara
 		return 0;
 	}
 
+	if (!IsSameTeam(Character))
+	{
+		UE_LOG(LogHuntOrDie, Warning, TEXT("[HOD-TRACE] SausageDelivery REJECTED: Basket='%s' (BasketTeam=%d) vs Player='%s' (PlayerTeam=%d)"),
+			*GetName(), static_cast<int32>(BasketTeam), *Character->GetName(), static_cast<int32>(Character->GetTeam()));
+		Character->ClientNotifyWrongBasket(WrongTeamMessage);
+		return 0;
+	}
+
 	if (!IsCharacterInRange(Character))
 	{
 		return 0;
@@ -88,6 +115,8 @@ int32 ASausageDeliveryBasket::TryDeliverSausageServer(AHuntOrDieCharacter* Chara
 	const int32 DeliveredAmount = Character->ConsumeSelectedSausageForDelivery(this);
 	if (DeliveredAmount <= 0)
 	{
+		UE_LOG(LogHuntOrDie, Log, TEXT("[HOD-TRACE] SausageDelivery SKIPPED (no sausage selected): Player='%s' at Basket='%s'"),
+			*Character->GetName(), *GetName());
 		return 0;
 	}
 
@@ -95,8 +124,30 @@ int32 ASausageDeliveryBasket::TryDeliverSausageServer(AHuntOrDieCharacter* Chara
 	OnRep_DeliveredSausageCount();
 	ForceNetUpdate();
 
-	UE_LOG(LogHuntOrDie, Log, TEXT("SausageDeliveryBasket '%s' received %d sausage(s) from '%s'. Total=%d"),
-		*GetName(), DeliveredAmount, *Character->GetName(), DeliveredSausageCount);
+	int32 OldPlayerSausages = 0;
+	int32 NewPlayerSausages = 0;
+	if (AHuntOrDiePlayerState* HDPS = Character->GetPlayerState<AHuntOrDiePlayerState>())
+	{
+		OldPlayerSausages = HDPS->GetDeliveredSausages();
+		HDPS->AddDeliveredSausagesServer(DeliveredAmount);
+		NewPlayerSausages = HDPS->GetDeliveredSausages();
+	}
+
+	int32 TeamAScoreNow = 0;
+	int32 TeamBScoreNow = 0;
+	if (UWorld* World = GetWorld())
+	{
+		if (AHuntOrDieGameState* HDGS = World->GetGameState<AHuntOrDieGameState>())
+		{
+			HDGS->AddTeamScoreServer(BasketTeam, DeliveredAmount);
+			TeamAScoreNow = HDGS->GetTeamScore(EHuntOrDieTeam::TeamA);
+			TeamBScoreNow = HDGS->GetTeamScore(EHuntOrDieTeam::TeamB);
+		}
+	}
+
+	UE_LOG(LogHuntOrDie, Log, TEXT("[HOD-TRACE] SausageDelivery ACCEPTED: Basket='%s' (Team=%d), Player='%s' (Team=%d), PlayerSausages %d->%d, TeamAScore=%d, TeamBScore=%d"),
+		*GetName(), static_cast<int32>(BasketTeam), *Character->GetName(), static_cast<int32>(Character->GetTeam()),
+		OldPlayerSausages, NewPlayerSausages, TeamAScoreNow, TeamBScoreNow);
 
 	return DeliveredAmount;
 }
@@ -117,6 +168,11 @@ void ASausageDeliveryBasket::OnTriggerBeginOverlap(
 	if (AHuntOrDieCharacter* Character = Cast<AHuntOrDieCharacter>(OtherActor))
 	{
 		Character->SetOverlappingDeliveryBasket(this);
+
+		if (Character->IsLocallyControlled() && !IsSameTeam(Character))
+		{
+			Character->NotifyWrongBasketLocal(WrongTeamMessage);
+		}
 	}
 }
 
