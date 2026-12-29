@@ -8,10 +8,12 @@
 #include "GameFramework/RotatingMovementComponent.h"
 #include "HuntOrDieCharacter.h"
 #include "Net/UnrealNetwork.h"
+#include "NiagaraComponent.h"
+#include "NiagaraSystem.h"
 
 APickupable::APickupable()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	PrimaryActorTick.bCanEverTick = true;
 	bReplicates = true;
 	bAlwaysRelevant = true;
 	SetReplicateMovement(true);
@@ -42,11 +44,24 @@ APickupable::APickupable()
 	InterpToMovement->Duration = 2.f;
 	InterpToMovement->ControlPoints.Add(FInterpControlPoint(FVector::ZeroVector, true));
 	InterpToMovement->ControlPoints.Add(FInterpControlPoint(FVector(0.f, 0.f, 100.f), true));
+	InterpToMovement->bAutoActivate = false;
+
+	PickupVFXComponent = CreateDefaultSubobject<UNiagaraComponent>(TEXT("PickupVFXComponent"));
+	PickupVFXComponent->SetupAttachment(ItemMesh);
+	PickupVFXComponent->bAutoActivate = false;
 }
 
 void APickupable::BeginPlay()
 {
 	Super::BeginPlay();
+
+	BobBaseLocation = GetActorLocation();
+	bBobBaseInitialized = true;
+
+	if (PickupVFXComponent != nullptr && PickupVFXAsset != nullptr)
+	{
+		PickupVFXComponent->SetAsset(PickupVFXAsset);
+	}
 
 	if (bIsEquipped || bIsDropped)
 	{
@@ -58,9 +73,27 @@ void APickupable::BeginPlay()
 	}
 }
 
+void APickupable::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	if (bIdleMotionEnabled && !bIsEquipped && !bIsDropped && bBobBaseInitialized)
+	{
+		BobElapsedTime += DeltaSeconds;
+		const float ZOffset = (FMath::Sin(BobElapsedTime * 2.5f) * 0.5f + 0.5f) * 20.f;
+		FVector NewLoc = BobBaseLocation;
+		NewLoc.Z += ZOffset;
+		SetActorLocation(NewLoc, false);
+	}
+}
+
 void APickupable::OnConstruction(const FTransform& Transform)
 {
 	Super::OnConstruction(Transform);
+	if (PickupVFXComponent != nullptr && PickupVFXAsset != nullptr)
+	{
+		PickupVFXComponent->SetAsset(PickupVFXAsset);
+	}
 	SyncVisualFromItemData();
 }
 
@@ -82,21 +115,6 @@ int32 APickupable::TryPickup(AActor* PickingUpActor)
 		return 0;
 	}
 
-	if (ItemData->AmmoAmount > 0)
-	{
-		if (AHuntOrDieCharacter* Character = Cast<AHuntOrDieCharacter>(PickingUpActor))
-		{
-			const int32 RoundsToGive = ItemData->AmmoAmount * FMath::Max(1, Quantity);
-			const int32 AddedRounds = Character->AddWeaponReserveAmmo(RoundsToGive);
-			if (AddedRounds > 0)
-			{
-				OnPickedUp.Broadcast(PickingUpActor, AddedRounds, 0);
-				Destroy();
-			}
-			return AddedRounds;
-		}
-	}
-
 	UInventoryComponent* Inventory = PickingUpActor->FindComponentByClass<UInventoryComponent>();
 	if (Inventory == nullptr)
 	{
@@ -114,6 +132,11 @@ int32 APickupable::TryPickup(AActor* PickingUpActor)
 
 	if (Quantity <= 0)
 	{
+		if (PickupVFXComponent != nullptr)
+		{
+			PickupVFXComponent->DeactivateImmediate();
+			PickupVFXComponent->DestroyComponent();
+		}
 		Destroy();
 	}
 
@@ -257,7 +280,25 @@ void APickupable::ApplyUnequippedState()
 
 void APickupable::OnRep_ItemData()
 {
+	if (PickupVFXComponent != nullptr && PickupVFXAsset != nullptr)
+	{
+		PickupVFXComponent->SetAsset(PickupVFXAsset);
+	}
 	SyncVisualFromItemData();
+}
+
+void APickupable::InitializeDroppedPickup(UItemDataAsset* InItemData, int32 InQuantity)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	ItemData = InItemData;
+	Quantity = FMath::Max(1, InQuantity);
+	SyncVisualFromItemData();
+	SetDroppedState(true);
+	ForceNetUpdate();
 }
 
 void APickupable::OnRep_Quantity(int32 OldQuantity)
@@ -294,33 +335,30 @@ void APickupable::SetIdleMotionEnabled(bool bEnabled)
 
 	if (RotatingMovement != nullptr)
 	{
-		if (bEnabled)
-		{
-			RotatingMovement->RotationRate = FRotator(0.f, 45.f, 0.f);
-			RotatingMovement->SetComponentTickEnabled(true);
-			RotatingMovement->Activate(true);
-		}
-		else
-		{
-			RotatingMovement->RotationRate = FRotator::ZeroRotator;
-			RotatingMovement->Deactivate();
-			RotatingMovement->SetComponentTickEnabled(false);
-		}
+		RotatingMovement->RotationRate = FRotator::ZeroRotator;
+		RotatingMovement->Deactivate();
+		RotatingMovement->SetComponentTickEnabled(false);
 	}
 
 	if (InterpToMovement != nullptr)
 	{
-		if (bEnabled)
+		InterpToMovement->StopMovementImmediately();
+		InterpToMovement->Deactivate();
+		InterpToMovement->SetComponentTickEnabled(false);
+	}
+
+	SetActorTickEnabled(bEnabled && !bIsEquipped && !bIsDropped);
+
+	if (PickupVFXComponent != nullptr)
+	{
+		if (bEnabled && !bIsEquipped && PickupVFXAsset != nullptr)
 		{
-			InterpToMovement->SetComponentTickEnabled(true);
-			InterpToMovement->Activate(true);
-			InterpToMovement->RestartMovement();
+			PickupVFXComponent->SetAsset(PickupVFXAsset);
+			PickupVFXComponent->Activate(true);
 		}
 		else
 		{
-			InterpToMovement->StopMovementImmediately();
-			InterpToMovement->Deactivate();
-			InterpToMovement->SetComponentTickEnabled(false);
+			PickupVFXComponent->Deactivate();
 		}
 	}
 }

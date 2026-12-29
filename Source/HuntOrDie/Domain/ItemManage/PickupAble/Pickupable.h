@@ -10,6 +10,8 @@ class UStaticMeshComponent;
 class UItemDataAsset;
 class URotatingMovementComponent;
 class UInterpToMovementComponent;
+class UNiagaraComponent;
+class UNiagaraSystem;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(
 	FOnItemPickedUp,
@@ -30,6 +32,7 @@ public:
 	APickupable();
 
 	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
 	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
@@ -74,6 +77,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Pickup")
 	void SetDroppedState(bool bNewDropped);
 
+	/** Initializes a freshly spawned dropped pickup on the server. */
+	UFUNCTION(BlueprintCallable, Category = "Pickup")
+	void InitializeDroppedPickup(UItemDataAsset* InItemData, int32 InQuantity);
+
 	/** Applies physics, collision, attachment, and idle-motion state for both server and clients. */
 	UFUNCTION(BlueprintCallable, Category = "Pickup")
 	void ApplyItemPhysicsState();
@@ -101,6 +108,17 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
 	TObjectPtr<UInterpToMovementComponent> InterpToMovement;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
+	TObjectPtr<UNiagaraComponent> PickupVFXComponent;
+
+	/** Optional Niagara VFX asset played while this item is waiting to be picked up. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Pickup|VFX")
+	TObjectPtr<UNiagaraSystem> PickupVFXAsset = nullptr;
+
+	FVector BobBaseLocation = FVector::ZeroVector;
+	float BobElapsedTime = 0.f;
+	bool bBobBaseInitialized = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_ItemData, Category = "Pickup")
 	TObjectPtr<UItemDataAsset> ItemData = nullptr;
