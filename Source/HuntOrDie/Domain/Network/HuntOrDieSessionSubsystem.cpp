@@ -344,7 +344,12 @@ void UHuntOrDieSessionSubsystem::OnJoinSessionComplete(FName SessionName, EOnJoi
 
 bool UHuntOrDieSessionSubsystem::IsValidIPv4WithOptionalPort(const FString& InAddress, FString& OutNormalizedAddress)
 {
-	FString Trimmed = InAddress.TrimStartAndEnd();
+	FString Trimmed = InAddress;
+	Trimmed.ReplaceInline(TEXT("\r"), TEXT(""));
+	Trimmed.ReplaceInline(TEXT("\n"), TEXT(""));
+	Trimmed.ReplaceInline(TEXT("\t"), TEXT(""));
+	Trimmed.ReplaceInline(TEXT(" "), TEXT(""));
+	Trimmed = Trimmed.TrimStartAndEnd();
 	if (Trimmed.IsEmpty())
 	{
 		return false;
@@ -447,7 +452,8 @@ void UHuntOrDieSessionSubsystem::HandleNetworkFailure(UWorld* World, UNetDriver*
 	World->GetTimerManager().ClearTimer(DirectConnectTimeoutHandle);
 	UE_LOG(LogHuntOrDie, Error, TEXT("[HOD-TRACE] [%s] Connection FAILED (%s): %s"),
 		*GetWorldTraceTag(), ENetworkFailure::ToString(FailureType), *ErrorString);
-	OnLanStatusChanged.Broadcast(TEXT("Host not found or connection failed."));
+	OnLanStatusChanged.Broadcast(FString::Printf(
+		TEXT("Connection failed (%s): %s"), ENetworkFailure::ToString(FailureType), *ErrorString));
 }
 
 void UHuntOrDieSessionSubsystem::HandleDirectConnectTimeout()

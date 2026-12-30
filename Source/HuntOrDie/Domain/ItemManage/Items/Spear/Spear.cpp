@@ -11,6 +11,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
 #include "NiagaraComponent.h"
+#include "PhysicsEngine/BodySetup.h"
 #include "TimerManager.h"
 
 ASpear::ASpear()
@@ -20,7 +21,7 @@ ASpear::ASpear()
 	bIdleMotionEnabled = false;
 
 	ProjectileMovement = CreateDefaultSubobject<UProjectileMovementComponent>(TEXT("ProjectileMovement"));
-	ProjectileMovement->SetUpdatedComponent(ItemMesh);
+	ProjectileMovement->SetUpdatedComponent(PickupRoot);
 	ProjectileMovement->bAutoActivate = false;
 	ProjectileMovement->InitialSpeed = 2400.f;
 	ProjectileMovement->MaxSpeed = 4000.f;
@@ -123,7 +124,7 @@ void ASpear::LaunchAsProjectile(const FVector& LaunchDirection, AActor* ThrowerA
 
 	if (ProjectileMovement != nullptr)
 	{
-		ProjectileMovement->SetUpdatedComponent(ItemMesh);
+		ProjectileMovement->SetUpdatedComponent(PickupRoot);
 		ProjectileMovement->InitialSpeed = ThrowSpeed;
 		ProjectileMovement->MaxSpeed = FMath::Max(ProjectileMovement->MaxSpeed, ThrowSpeed);
 		ProjectileMovement->Velocity = LaunchVelocity;
@@ -190,6 +191,12 @@ void ASpear::HandleProjectileStop(const FHitResult& ImpactResult)
 
 	ApplyStuckWorldState();
 
+	if (!bHitCharacter)
+	{
+		// Lift slightly along +Z from impact so the landed spear remains clearly visible above the ground
+		SetActorLocation(GetActorLocation() + FVector(0.f, 0.f, 12.f), false);
+	}
+
 	if (bHitCharacter)
 	{
 		if (StickBeforeDropDelay <= 0.f)
@@ -237,6 +244,7 @@ void ASpear::ApplyThrownProjectileState()
 
 	if (ItemMesh != nullptr)
 	{
+		ItemMesh->SetUseCCD(true);
 		ItemMesh->SetSimulatePhysics(false);
 		ItemMesh->SetEnableGravity(false);
 		ItemMesh->SetCollisionObjectType(ECC_WorldDynamic);
@@ -305,14 +313,43 @@ void ASpear::ApplyDroppedPhysicsState()
 
 	if (ItemMesh != nullptr)
 	{
-		ItemMesh->SetCollisionObjectType(ECC_PhysicsBody);
-		ItemMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
-		ItemMesh->SetCollisionResponseToAllChannels(ECR_Ignore);
-		ItemMesh->SetCollisionResponseToChannel(ECC_WorldStatic, ECR_Block);
-		ItemMesh->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Block);
-		ItemMesh->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
-		ItemMesh->SetEnableGravity(HasAuthority());
-		ItemMesh->SetSimulatePhysics(HasAuthority());
+		const UBodySetup* BodySetup = ItemMesh->GetBodySetup();
+		const bool bHasSimpleCollision = (BodySetup != nullptr && BodySetup->AggGeom.GetElementCount() > 0);
+		if (HasAuthority() && bHasSimpleCollision)
+		{
+			ItemMesh->SetUseCCD(true);
+			ItemMesh->SetCollisionObjectType(ECC_PhysicsBody);
+			ItemMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+			ItemMesh->SetCollisionResponseToAllChannels(ECR_Ignore);
+			ItemMesh->SetCollisionResponseToChannel(ECC_WorldStatic, ECR_Block);
+			ItemMesh->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Block);
+			ItemMesh->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+			ItemMesh->SetEnableGravity(true);
+			ItemMesh->SetSimulatePhysics(true);
+		}
+		else
+		{
+			ItemMesh->SetSimulatePhysics(false);
+			ItemMesh->SetEnableGravity(false);
+			ItemMesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+			ItemMesh->SetCollisionResponseToAllChannels(ECR_Ignore);
+			ItemMesh->SetCollisionResponseToChannel(ECC_WorldStatic, ECR_Block);
+			ItemMesh->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+
+			if (HasAuthority() && !bHasSimpleCollision)
+			{
+				if (const UWorld* World = GetWorld())
+				{
+					FHitResult GroundHit;
+					FCollisionQueryParams Params(SCENE_QUERY_STAT(SpearDroppedGround), false, this);
+					const FVector CurLoc = GetActorLocation();
+					if (World->LineTraceSingleByChannel(GroundHit, CurLoc + FVector(0.f, 0.f, 100.f), CurLoc - FVector(0.f, 0.f, 500.f), ECC_WorldStatic, Params))
+					{
+						SetActorLocation(GroundHit.Location + FVector(0.f, 0.f, 18.f), false);
+					}
+				}
+			}
+		}
 	}
 
 	if (InteractionSphere != nullptr)

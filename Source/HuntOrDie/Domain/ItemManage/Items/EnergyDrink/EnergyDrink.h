@@ -4,6 +4,7 @@
 #include "../../EquipItem/EquipItem.h"
 #include "EnergyDrink.generated.h"
 
+class UAnimMontage;
 class UStaticMesh;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnEnergyDrinkConsumed, AActor*, Consumer);
@@ -37,6 +38,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Consumable")
 	float GetHealthRestoreAmount() const { return HealthRestoreAmount; }
 
+	UFUNCTION(BlueprintPure, Category = "Consumable")
+	UAnimMontage* GetUseMontage() const { return UseMontage; }
+
 	UFUNCTION(BlueprintPure, Category = "Attachment")
 	FName GetAttachSocketName() const { return AttachSocketName; }
 
@@ -58,6 +62,19 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Replicated, Category = "Consumable", meta = (ClampMin = "0.0"))
 	float HealthRestoreAmount = 10.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Consumable")
+	bool bRestoreFullHealth = false;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Consumable")
+	bool bRestoreFullStamina = false;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Consumable", meta = (ClampMin = "0.0"))
+	float InvulnerabilityDuration = 0.0f;
+
+	/** Optional upper-body montage played when consuming this drink. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Consumable|Animation")
+	TObjectPtr<UAnimMontage> UseMontage = nullptr;
 
 private:
 	void RemoveFromConsumerInventory(AActor* Consumer) const;

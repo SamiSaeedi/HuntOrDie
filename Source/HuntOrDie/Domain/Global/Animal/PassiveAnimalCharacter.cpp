@@ -17,7 +17,7 @@ void APassiveAnimalCharacter::BeginPlay()
 
 	if (HasAuthority())
 	{
-		EnterIdleState();
+		EnterPatrolState();
 	}
 }
 

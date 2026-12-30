@@ -7,19 +7,28 @@
 ASausage::ASausage()
 {
 	PrimaryActorTick.bCanEverTick = false;
+	bIdleRotateOnly = true;
+	WorldPickupScaleMultiplier = 3.0f;
 
-	SetIdleMotionEnabled(false);
-	EnableSausagePhysics();
+	SetIdleMotionEnabled(true);
 }
 
 void ASausage::BeginPlay()
 {
 	Super::BeginPlay();
 
-	SetIdleMotionEnabled(false);
 	if (!bIsEquipped)
 	{
-		EnableSausagePhysics();
+		SetActorScale3D(FVector(WorldPickupScaleMultiplier));
+		if (bIsDropped)
+		{
+			SetIdleMotionEnabled(false);
+			EnableSausagePhysics();
+		}
+		else
+		{
+			SetIdleMotionEnabled(true);
+		}
 	}
 }
 
@@ -37,8 +46,15 @@ void ASausage::ApplyEquippedState()
 void ASausage::ApplyUnequippedState()
 {
 	Super::ApplyUnequippedState();
-	SetIdleMotionEnabled(false);
-	EnableSausagePhysics();
+	if (bIsDropped)
+	{
+		SetIdleMotionEnabled(false);
+		EnableSausagePhysics();
+	}
+	else
+	{
+		SetIdleMotionEnabled(true);
+	}
 }
 
 void ASausage::EnableSausagePhysics()

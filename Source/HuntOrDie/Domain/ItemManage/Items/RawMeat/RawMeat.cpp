@@ -6,7 +6,9 @@
 
 ARawMeat::ARawMeat()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	PrimaryActorTick.bCanEverTick = true;
+	bIdleMotionEnabled = true;
+	bIdleRotateOnly = false;
 }
 
 void ARawMeat::OnConstruction(const FTransform& Transform)

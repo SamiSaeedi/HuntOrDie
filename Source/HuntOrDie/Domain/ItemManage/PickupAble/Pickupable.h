@@ -4,6 +4,7 @@
 #include "GameFramework/Actor.h"
 #include "Pickupable.generated.h"
 
+class USceneComponent;
 class USphereComponent;
 class USkeletalMeshComponent;
 class UStaticMeshComponent;
@@ -95,6 +96,9 @@ public:
 
 protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
+	TObjectPtr<USceneComponent> PickupRoot;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
 	TObjectPtr<UStaticMeshComponent> ItemMesh;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
@@ -117,6 +121,8 @@ protected:
 	TObjectPtr<UNiagaraSystem> PickupVFXAsset = nullptr;
 
 	FVector BobBaseLocation = FVector::ZeroVector;
+	FVector DefaultMeshRelativeLocation = FVector::ZeroVector;
+	FRotator DefaultMeshRelativeRotation = FRotator::ZeroRotator;
 	float BobElapsedTime = 0.f;
 	bool bBobBaseInitialized = false;
 
@@ -134,6 +140,14 @@ protected:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_IdleMotionEnabled, Category = "Pickup")
 	bool bIdleMotionEnabled = true;
+
+	/** When true, idle motion only spins around Yaw without vertical Z bobbing. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Pickup")
+	bool bIdleRotateOnly = false;
+
+	/** Scale multiplier applied only while sitting in the world as an uncollected/dropped pickup (reset to 1.0 when equipped). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Pickup", meta = (ClampMin = "0.1"))
+	float WorldPickupScaleMultiplier = 1.0f;
 
 	UFUNCTION()
 	virtual void OnRep_ItemData();

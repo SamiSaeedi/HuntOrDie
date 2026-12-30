@@ -5,6 +5,7 @@
 #include "../Enum/ItemType.h"
 #include "ItemDataAsset.generated.h"
 
+class UAnimMontage;
 class USkeletalMesh;
 class UStaticMesh;
 class UTexture2D;
@@ -37,9 +38,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Stacking", meta = (ClampMin = "1"))
 	int32 MaxStackSize = 1;
 
-	/** Fixed radial wheel slot index (0: Sword, 1: Spear, 2: Meat, 3: Sausage, 4: Stamina Drink, 5: Health Drink). -1 auto-maps. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Inventory", meta = (ClampMin = "-1", ClampMax = "5"))
+	/** Fixed radial wheel slot index (0: Axe, 1: Spear, 2: Meat, 3: Sausage, 4: Bluecow, 5: Wodja, 6: Slime). -1 auto-maps. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Inventory", meta = (ClampMin = "-1", ClampMax = "6"))
 	int32 PreferredSlotIndex = -1;
+
+	/** Optional upper-body montage played when this item is used/consumed. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equip")
+	TObjectPtr<UAnimMontage> UseMontage = nullptr;
 
 	/** If true, 1 unit is temporarily deducted from the inventory slot when equipped and returned on unequip if unused. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Equip")

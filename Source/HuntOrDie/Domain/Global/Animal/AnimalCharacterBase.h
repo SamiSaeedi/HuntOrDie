@@ -81,23 +81,19 @@ public:
 	TObjectPtr<USoundBase> HurtSound = nullptr;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animal|Animation")
+	TObjectPtr<UAnimMontage> IdleMontage = nullptr;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animal|Animation")
+	TObjectPtr<UAnimMontage> WalkMontage = nullptr;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animal|Animation")
+	TObjectPtr<UAnimMontage> RunMontage = nullptr;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animal|Animation")
 	TObjectPtr<UAnimMontage> HitReactionMontage = nullptr;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animal|Animation")
 	TObjectPtr<UAnimMontage> DeathMontage = nullptr;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animal|Animation")
-	TObjectPtr<UAnimSequenceBase> IdleAnim = nullptr;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animal|Animation")
-	TObjectPtr<UAnimSequenceBase> WalkAnim = nullptr;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animal|Animation")
-	TObjectPtr<UAnimSequenceBase> RunAnim = nullptr;
-
-	/** Optional separate Run montage (used if RunAnim is not driven by an AnimBP). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animal|Animation")
-	TObjectPtr<UAnimMontage> RunMontage = nullptr;
 
 	/** Meat pickup class spawned on death (should inherit from APickupable). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animal|Loot")
@@ -114,6 +110,17 @@ protected:
 	EAnimalState AnimalState = EAnimalState::Idle;
 
 	FTimerHandle DeathDestroyTimerHandle;
+	FTimerHandle HitReactionRestoreTimerHandle;
+	bool bPlayingHitReactionSequence = false;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimSequenceBase> LastPlayedSequenceAnim = nullptr;
+
+	void UpdateSingleSequenceAnimation(bool bForceReplay = false);
+	void RestoreLocomotionAfterHitReaction();
+	bool HasActiveAnimBlueprint() const;
+	static UAnimSequenceBase* ExtractSequenceFromMontage(const UAnimMontage* Montage);
+	void OnDeathAnimationFinished();
 
 	UFUNCTION()
 	void OnRep_Health();
@@ -130,7 +137,6 @@ protected:
 	virtual void ApplyStateVisualsAndSpeed(EAnimalState State);
 	virtual void HandleDeathServer();
 	void SpawnMeatDropsServer();
-	void DestroyAnimalAfterDeath();
 
 	static FString AnimalStateToString(EAnimalState State);
 };

@@ -342,7 +342,7 @@ void AMenuGameMode::ExecuteServerTravelToMatch()
 {
 	if (UWorld* World = GetWorld())
 	{
-		UE_LOG(LogHuntOrDie, Log, TEXT("[HOD-TRACE] ServerTravel -> /Game/FirstPerson/Lvl_FirstPerson"));
-		World->ServerTravel(TEXT("/Game/FirstPerson/Lvl_FirstPerson"));
+		UE_LOG(LogHuntOrDie, Log, TEXT("[HOD-TRACE] ServerTravel -> /Game/FirstPerson/Lvl_FirstPerson?listen"));
+		World->ServerTravel(TEXT("/Game/FirstPerson/Lvl_FirstPerson?listen"));
 	}
 }

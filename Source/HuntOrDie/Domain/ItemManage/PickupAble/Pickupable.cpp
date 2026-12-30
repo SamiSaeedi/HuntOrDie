@@ -1,15 +1,18 @@
 #include "Pickupable.h"
 #include "Components/InterpToMovementComponent.h"
+#include "Components/SceneComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Domain/Character/PlayerComponent/InventoryComponent/InventoryComponent.h"
 #include "Domain/ItemManage/ItemData/Data/ItemDataAsset.h"
+#include "Engine/World.h"
 #include "GameFramework/RotatingMovementComponent.h"
 #include "HuntOrDieCharacter.h"
 #include "Net/UnrealNetwork.h"
 #include "NiagaraComponent.h"
 #include "NiagaraSystem.h"
+#include "PhysicsEngine/BodySetup.h"
 
 APickupable::APickupable()
 {
@@ -19,20 +22,23 @@ APickupable::APickupable()
 	SetReplicateMovement(true);
 	SetNetUpdateFrequency(60.f);
 
+	PickupRoot = CreateDefaultSubobject<USceneComponent>(TEXT("PickupRoot"));
+	SetRootComponent(PickupRoot);
+
 	ItemMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ItemMesh"));
-	SetRootComponent(ItemMesh);
+	ItemMesh->SetupAttachment(PickupRoot);
 	ItemMesh->SetIsReplicated(true);
 	ItemMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
 	ItemSkeletalMesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("ItemSkeletalMesh"));
-	ItemSkeletalMesh->SetupAttachment(ItemMesh);
+	ItemSkeletalMesh->SetupAttachment(PickupRoot);
 	ItemSkeletalMesh->SetIsReplicated(true);
 	ItemSkeletalMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	ItemSkeletalMesh->SetVisibility(false, true);
 
 	InteractionSphere = CreateDefaultSubobject<USphereComponent>(TEXT("InteractionSphere"));
-	InteractionSphere->SetupAttachment(ItemMesh);
-	InteractionSphere->SetSphereRadius(60.f);
+	InteractionSphere->SetupAttachment(PickupRoot);
+	InteractionSphere->SetSphereRadius(130.f);
 	SetWorldPickupCollisionEnabled(true);
 
 	RotatingMovement = CreateDefaultSubobject<URotatingMovementComponent>(TEXT("RotatingMovement"));
@@ -47,7 +53,7 @@ APickupable::APickupable()
 	InterpToMovement->bAutoActivate = false;
 
 	PickupVFXComponent = CreateDefaultSubobject<UNiagaraComponent>(TEXT("PickupVFXComponent"));
-	PickupVFXComponent->SetupAttachment(ItemMesh);
+	PickupVFXComponent->SetupAttachment(PickupRoot);
 	PickupVFXComponent->bAutoActivate = false;
 }
 
@@ -57,6 +63,11 @@ void APickupable::BeginPlay()
 
 	BobBaseLocation = GetActorLocation();
 	bBobBaseInitialized = true;
+	if (ItemMesh != nullptr)
+	{
+		DefaultMeshRelativeLocation = ItemMesh->GetRelativeLocation();
+		DefaultMeshRelativeRotation = ItemMesh->GetRelativeRotation();
+	}
 
 	if (PickupVFXComponent != nullptr && PickupVFXAsset != nullptr)
 	{
@@ -69,6 +80,10 @@ void APickupable::BeginPlay()
 	}
 	else
 	{
+		if (WorldPickupScaleMultiplier != 1.0f)
+		{
+			SetActorScale3D(FVector(WorldPickupScaleMultiplier));
+		}
 		SetIdleMotionEnabled(bIdleMotionEnabled);
 	}
 }
@@ -77,7 +92,7 @@ void APickupable::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
-	if (bIdleMotionEnabled && !bIsEquipped && !bIsDropped && bBobBaseInitialized)
+	if (bIdleMotionEnabled && !bIdleRotateOnly && !bIsEquipped && !bIsDropped && bBobBaseInitialized)
 	{
 		BobElapsedTime += DeltaSeconds;
 		const float ZOffset = (FMath::Sin(BobElapsedTime * 2.5f) * 0.5f + 0.5f) * 20.f;
@@ -218,11 +233,18 @@ void APickupable::ApplyItemPhysicsState()
 		SetActorEnableCollision(true);
 		SetWorldPickupCollisionEnabled(true);
 		SetIdleMotionEnabled(false);
+		if (WorldPickupScaleMultiplier != 1.0f)
+		{
+			SetActorScale3D(FVector(WorldPickupScaleMultiplier));
+		}
 
 		if (ItemMesh != nullptr)
 		{
-			if (HasAuthority())
+			const UBodySetup* BodySetup = ItemMesh->GetBodySetup();
+			const bool bHasSimpleCollision = (BodySetup != nullptr && BodySetup->AggGeom.GetElementCount() > 0);
+			if (HasAuthority() && bHasSimpleCollision)
 			{
+				ItemMesh->SetUseCCD(true);
 				ItemMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 				ItemMesh->SetCollisionObjectType(ECC_PhysicsBody);
 				ItemMesh->SetCollisionResponseToAllChannels(ECR_Block);
@@ -240,8 +262,23 @@ void APickupable::ApplyItemPhysicsState()
 				ItemMesh->SetEnableGravity(false);
 				ItemMesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 				ItemMesh->SetCollisionResponseToAllChannels(ECR_Ignore);
+				ItemMesh->SetCollisionResponseToChannel(ECC_WorldStatic, ECR_Block);
 				ItemMesh->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
 				ItemMesh->SetGenerateOverlapEvents(false);
+
+				if (HasAuthority() && !bHasSimpleCollision)
+				{
+					if (const UWorld* World = GetWorld())
+					{
+						FHitResult GroundHit;
+						FCollisionQueryParams Params(SCENE_QUERY_STAT(DroppedPickupGround), false, this);
+						const FVector CurLoc = GetActorLocation();
+						if (World->LineTraceSingleByChannel(GroundHit, CurLoc + FVector(0.f, 0.f, 100.f), CurLoc - FVector(0.f, 0.f, 500.f), ECC_WorldStatic, Params))
+						{
+							SetActorLocation(GroundHit.Location + FVector(0.f, 0.f, 18.f), false);
+						}
+					}
+				}
 			}
 		}
 		return;
@@ -255,9 +292,14 @@ void APickupable::ApplyEquippedState()
 	SetActorEnableCollision(false);
 	SetWorldPickupCollisionEnabled(false);
 	SetIdleMotionEnabled(false);
+	if (WorldPickupScaleMultiplier != 1.0f)
+	{
+		SetActorScale3D(FVector::OneVector);
+	}
 
 	if (ItemMesh != nullptr)
 	{
+		ItemMesh->SetRelativeLocationAndRotation(FVector::ZeroVector, FRotator::ZeroRotator);
 		ItemMesh->SetSimulatePhysics(false);
 		ItemMesh->SetEnableGravity(false);
 		ItemMesh->SetVisibility(true, true);
@@ -275,6 +317,14 @@ void APickupable::ApplyUnequippedState()
 {
 	SetActorEnableCollision(true);
 	SetWorldPickupCollisionEnabled(true);
+	if (ItemMesh != nullptr)
+	{
+		ItemMesh->SetRelativeLocationAndRotation(DefaultMeshRelativeLocation, DefaultMeshRelativeRotation);
+	}
+	if (WorldPickupScaleMultiplier != 1.0f)
+	{
+		SetActorScale3D(FVector(WorldPickupScaleMultiplier));
+	}
 	SetIdleMotionEnabled(bIdleMotionEnabled);
 }
 
@@ -335,9 +385,18 @@ void APickupable::SetIdleMotionEnabled(bool bEnabled)
 
 	if (RotatingMovement != nullptr)
 	{
-		RotatingMovement->RotationRate = FRotator::ZeroRotator;
-		RotatingMovement->Deactivate();
-		RotatingMovement->SetComponentTickEnabled(false);
+		if (bEnabled && bIdleRotateOnly && !bIsEquipped && !bIsDropped)
+		{
+			RotatingMovement->RotationRate = FRotator(0.f, 45.f, 0.f);
+			RotatingMovement->Activate(true);
+			RotatingMovement->SetComponentTickEnabled(true);
+		}
+		else
+		{
+			RotatingMovement->RotationRate = FRotator::ZeroRotator;
+			RotatingMovement->Deactivate();
+			RotatingMovement->SetComponentTickEnabled(false);
+		}
 	}
 
 	if (InterpToMovement != nullptr)
@@ -347,7 +406,7 @@ void APickupable::SetIdleMotionEnabled(bool bEnabled)
 		InterpToMovement->SetComponentTickEnabled(false);
 	}
 
-	SetActorTickEnabled(bEnabled && !bIsEquipped && !bIsDropped);
+	SetActorTickEnabled(bEnabled && !bIdleRotateOnly && !bIsEquipped && !bIsDropped);
 
 	if (PickupVFXComponent != nullptr)
 	{

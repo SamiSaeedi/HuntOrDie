@@ -21,8 +21,8 @@ public:
 	virtual void OnDamagedByAttackerServer(AActor* AttackerActor) override;
 
 protected:
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animal|Passive", meta = (ClampMin = "1.0"))
-	float IdleDuration = 15.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animal|Passive", meta = (ClampMin = "0.5"))
+	float IdleDuration = 1.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animal|Passive", meta = (ClampMin = "0.5"))
 	float FleeDirectionInterval = 3.0f;

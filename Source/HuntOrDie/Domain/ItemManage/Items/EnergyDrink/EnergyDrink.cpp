@@ -9,6 +9,8 @@
 AEnergyDrink::AEnergyDrink()
 {
 	PrimaryActorTick.bCanEverTick = false;
+	bIdleRotateOnly = true;
+	WorldPickupScaleMultiplier = 3.0f;
 }
 
 void AEnergyDrink::OnConstruction(const FTransform& Transform)
@@ -50,14 +52,27 @@ bool AEnergyDrink::Consume(AActor* Consumer)
 
 	if (UPlayerAttribute* Attributes = TargetConsumer->FindComponentByClass<UPlayerAttribute>())
 	{
-		if (StaminaRestoreAmount > 0.f)
+		if (bRestoreFullStamina)
+		{
+			Attributes->RestoreStamina(Attributes->GetMaxStamina());
+		}
+		else if (StaminaRestoreAmount > 0.f)
 		{
 			Attributes->RestoreStamina(StaminaRestoreAmount);
 		}
 
-		if (HealthRestoreAmount > 0.f)
+		if (bRestoreFullHealth)
+		{
+			Attributes->Heal(Attributes->GetMaxHealth());
+		}
+		else if (HealthRestoreAmount > 0.f)
 		{
 			Attributes->Heal(HealthRestoreAmount);
+		}
+
+		if (InvulnerabilityDuration > 0.f)
+		{
+			Attributes->GrantInvulnerability(InvulnerabilityDuration);
 		}
 	}
 
