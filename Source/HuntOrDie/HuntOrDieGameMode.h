@@ -29,6 +29,9 @@ public:
 	/** Debug/test helper to jump remaining match time on the server. */
 	void DebugSetRemainingMatchSecondsServer(int32 Seconds);
 
+	/** Ends the match immediately with Winner and replicates announcement to all clients. */
+	void EndMatchWithWinner(EHuntOrDieTeam Winner);
+
 protected:
 	struct FRespawnEntry
 	{
@@ -49,15 +52,14 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Match", meta = (ClampMin = "5"))
 	int32 OvertimeDurationSeconds = 60;
 
-	/** Target number of sausages per player displayed on the HUD. */
+	/** Target number of sausages required to win the match. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Match", meta = (ClampMin = "1"))
-	int32 TargetSausagesPerPlayer = 15;
+	int32 TargetSausagesPerPlayer = 5;
 
 	FTimerHandle MatchTimerHandle;
 	int32 OvertimeCount = 0;
 
 	void HandleMatchTimerTick();
-	void EndMatchWithWinner(EHuntOrDieTeam Winner);
 
 	/** Configurable even match size (2, 4, or 6). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Match", meta = (ClampMin = "2", ClampMax = "6"))

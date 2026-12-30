@@ -57,6 +57,11 @@ void UPlayerCombatComponent::ReceiveDamage(float Damage)
 		return;
 	}
 
+	if (Attribute->IsInvulnerable())
+	{
+		return;
+	}
+
 	Attribute->TakeDamage(Damage);
 
 	if (Attribute->GetHealth() <= 0.f)

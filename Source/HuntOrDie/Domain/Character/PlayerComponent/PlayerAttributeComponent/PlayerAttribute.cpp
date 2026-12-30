@@ -1,14 +1,17 @@
 #include "PlayerAttribute.h"
+#include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "HuntOrDie.h"
 #include "Net/UnrealNetwork.h"
+#include "TimerManager.h"
 
 UPlayerAttribute::UPlayerAttribute()
 {
 	PrimaryComponentTick.bCanEverTick = false;
 	SetIsReplicatedByDefault(true);
 
-	Health = 100.f;
-	MaxHealth = 100.f;
+	Health = 50.f;
+	MaxHealth = 50.f;
 	Stamina = 100.f;
 	MaxStamina = 100.f;
 	StaminaDrainRate = 10.f;
@@ -26,20 +29,26 @@ void UPlayerAttribute::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 	DOREPLIFETIME(UPlayerAttribute, MaxStamina);
 	DOREPLIFETIME(UPlayerAttribute, StaminaDrainRate);
 	DOREPLIFETIME(UPlayerAttribute, StaminaRegenRate);
+	DOREPLIFETIME(UPlayerAttribute, bIsInvulnerable);
 }
 
 void UPlayerAttribute::TakeDamage(float Amount)
 {
-	if (!HasServerAuthority() || Amount <= 0.f)
+	if (!HasServerAuthority() || Amount <= 0.f || bIsInvulnerable)
 	{
 		return;
 	}
 
+	const float OldHealth = Health;
 	const float NewHealth = FMath::Clamp(Health - Amount, 0.f, MaxHealth);
 	if (!FMath::IsNearlyEqual(NewHealth, Health))
 	{
 		Health = NewHealth;
 		OnHealthChanged.Broadcast(Health, MaxHealth);
+		if (OldHealth > Health)
+		{
+			OnDamageTaken.Broadcast(OldHealth - Health);
+		}
 	}
 }
 
@@ -100,10 +109,56 @@ void UPlayerAttribute::RestoreStamina(float Amount)
 	}
 }
 
+void UPlayerAttribute::GrantInvulnerability(float DurationSeconds)
+{
+	if (!HasServerAuthority() || DurationSeconds <= 0.f)
+	{
+		return;
+	}
+
+	bIsInvulnerable = true;
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(InvulnerabilityTimerHandle);
+		World->GetTimerManager().SetTimer(
+			InvulnerabilityTimerHandle,
+			this,
+			&UPlayerAttribute::ClearInvulnerabilityServer,
+			DurationSeconds,
+			false
+		);
+	}
+
+	UE_LOG(LogHuntOrDie, Log, TEXT("[HOD-TRACE] Invulnerability Granted: Owner='%s', Duration=%.1fs"),
+		*GetNameSafe(GetOwner()), DurationSeconds);
+}
+
+void UPlayerAttribute::ClearInvulnerabilityServer()
+{
+	if (!HasServerAuthority())
+	{
+		return;
+	}
+
+	bIsInvulnerable = false;
+	UE_LOG(LogHuntOrDie, Log, TEXT("[HOD-TRACE] Invulnerability Expired: Owner='%s'"),
+		*GetNameSafe(GetOwner()));
+}
+
+void UPlayerAttribute::OnRep_IsInvulnerable()
+{
+	UE_LOG(LogHuntOrDie, Log, TEXT("[HOD-TRACE] OnRep_IsInvulnerable [Client]: Owner='%s', bIsInvulnerable=%s"),
+		*GetNameSafe(GetOwner()), bIsInvulnerable ? TEXT("true") : TEXT("false"));
+}
+
 void UPlayerAttribute::OnRep_Health(float OldHealth)
 {
 	UE_LOG(LogTemp, Verbose, TEXT("PlayerAttribute health replicated: %f -> %f"), OldHealth, Health);
 	OnHealthChanged.Broadcast(Health, MaxHealth);
+	if (OldHealth > Health)
+	{
+		OnDamageTaken.Broadcast(OldHealth - Health);
+	}
 }
 
 void UPlayerAttribute::OnRep_Stamina(float OldStamina)

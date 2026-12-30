@@ -7,6 +7,7 @@
 #include "InputCoreTypes.h"
 #include "HuntOrDiePlayerController.generated.h"
 
+class UAudioComponent;
 class UInputMappingContext;
 class UUserWidget;
 
@@ -84,6 +85,10 @@ protected:
 
 	/** Gameplay initialization */
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> GameplayMusicComponent = nullptr;
 
 	/** Input mapping context setup */
 	virtual void SetupInputComponent() override;

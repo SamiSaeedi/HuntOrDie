@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Camera/CameraShakeBase.h"
 #include "Domain/Team/TeamTypes.h"
 #include "GameFramework/Character.h"
 #include "Logging/LogMacros.h"
@@ -34,6 +35,41 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnSpearThrowTriggered);
 /**
  *  A basic first person character
  */
+UENUM(BlueprintType)
+enum class EDrinkFeedbackType : uint8
+{
+	None,
+	Bluecow,
+	Slime,
+	Wodja
+};
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnLocalDrinkFeedback, EDrinkFeedbackType, DrinkType, float, Amount);
+
+UCLASS()
+class HUNTORDIE_API UBluecowCameraShakePattern : public UCameraShakePattern
+{
+	GENERATED_BODY()
+
+protected:
+	float Elapsed = 0.f;
+	static constexpr float ShakeDuration = 0.25f;
+
+	virtual void GetShakePatternInfoImpl(FCameraShakeInfo& OutInfo) const override { OutInfo.Duration = ShakeDuration; }
+	virtual void StartShakePatternImpl(const FCameraShakePatternStartParams& Params) override { Elapsed = 0.f; }
+	virtual void UpdateShakePatternImpl(const FCameraShakePatternUpdateParams& Params, FCameraShakePatternUpdateResult& OutResult) override;
+	virtual bool IsFinishedImpl() const override { return Elapsed >= ShakeDuration; }
+};
+
+UCLASS()
+class HUNTORDIE_API UBluecowDrinkCameraShake : public UCameraShakeBase
+{
+	GENERATED_BODY()
+
+public:
+	UBluecowDrinkCameraShake(const FObjectInitializer& ObjectInitializer);
+};
+
 UCLASS(abstract)
 class AHuntOrDieCharacter : public ACharacter
 {
@@ -335,8 +371,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Combat|Consumable")
 	void UseEnergyDrink(int32 SlotIndex);
 
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
 	UFUNCTION(NetMulticast, Reliable)
-	void MulticastPlayConsumeEnergyDrinkMontage();
+	void MulticastPlayConsumeEnergyDrinkMontage(UAnimMontage* OverrideMontage = nullptr, UItemDataAsset* ConsumedItemData = nullptr);
 
 protected:
 
@@ -357,6 +395,16 @@ protected:
 
 	UFUNCTION()
 	void HandlePlayerDeath();
+
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> ActiveDrinkMeshComponent = nullptr;
+
+	float FallDuration = 0.0f;
+
+	FOnMontageEnded DrinkMontageEndedDelegate;
+
+	void OnDrinkMontageEnded(UAnimMontage* Montage, bool bInterrupted);
+	void ClearActiveDrinkMesh();
 
 private:
 	void HandleSelectHotbarSlotServer(int32 ClampedIndex);
@@ -494,6 +542,9 @@ public:
 
 	UPROPERTY(BlueprintAssignable, Category="Combat|Spear")
 	FOnSpearThrowTriggered OnSpearThrowTriggered;
+
+	UPROPERTY(BlueprintAssignable, Category="Combat|Consumable")
+	FOnLocalDrinkFeedback OnLocalDrinkFeedback;
 
 	/** Blueprint hook fired on server and all clients when spear aim state changes. */
 	UFUNCTION(BlueprintImplementableEvent, Category="Combat|Spear")

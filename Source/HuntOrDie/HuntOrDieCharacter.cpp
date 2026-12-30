@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "HuntOrDieCharacter.h"
+#include "Engine/OverlapResult.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Camera/CameraComponent.h"
@@ -34,6 +35,24 @@
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
+
+void UBluecowCameraShakePattern::UpdateShakePatternImpl(const FCameraShakePatternUpdateParams& Params, FCameraShakePatternUpdateResult& OutResult)
+{
+	Elapsed += Params.DeltaTime;
+	const float Alpha = FMath::Clamp(1.f - (Elapsed / ShakeDuration), 0.f, 1.f);
+	OutResult.Rotation = FRotator(
+		FMath::Sin(Elapsed * 28.f) * 0.55f * Alpha,
+		FMath::Cos(Elapsed * 23.f) * 0.35f * Alpha,
+		0.f
+	);
+}
+
+UBluecowDrinkCameraShake::UBluecowDrinkCameraShake(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer)
+{
+	bSingleInstance = true;
+	SetRootShakePattern(CreateDefaultSubobject<UBluecowCameraShakePattern>(TEXT("BluecowPattern")));
+}
 
 AHuntOrDieCharacter::AHuntOrDieCharacter()
 {
@@ -159,6 +178,32 @@ void AHuntOrDieCharacter::Tick(float DeltaTime)
 	{
 		Attr->SetSprinting(false);
 		Attr->UpdateStamina(DeltaTime);
+	}
+
+	if (PlayerCombatComponent != nullptr && PlayerCombatComponent->IsAlive() && GetCharacterMovement() != nullptr)
+	{
+		if (GetCharacterMovement()->IsFalling())
+		{
+			FallDuration += DeltaTime;
+			if (FallDuration > 3.0f)
+			{
+				FallDuration = 0.0f;
+				UE_LOG(LogHuntOrDie, Log, TEXT("[HOD-TRACE] Fall Death: Player='%s' fell > 3.0s -> killing"), *GetNameSafe(this));
+				if (UPlayerAttribute* FallAttr = ResolvePlayerAttribute())
+				{
+					FallAttr->TakeDamage(FallAttr->GetMaxHealth());
+				}
+				PlayerCombatComponent->Die();
+			}
+		}
+		else
+		{
+			FallDuration = 0.0f;
+		}
+	}
+	else
+	{
+		FallDuration = 0.0f;
 	}
 }
 
@@ -331,6 +376,9 @@ void AHuntOrDieCharacter::DoInteract()
 	const FVector Start = FirstPersonCameraComponent->GetComponentLocation();
 	const FVector End = Start + FirstPersonCameraComponent->GetForwardVector() * InteractTraceDistance;
 
+	APickupable* BestPickup = nullptr;
+
+	// 1. Exact crosshair line trace first
 	FHitResult HitResult;
 	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(InteractTrace), false, this);
 	if (CurrentHeldActor != nullptr)
@@ -342,7 +390,76 @@ void AHuntOrDieCharacter::DoInteract()
 	{
 		if (APickupable* HitPickup = Cast<APickupable>(HitResult.GetActor()))
 		{
-			ServerTryPickup(HitPickup);
+			if (HitPickup->CanBePickedUpBy(this))
+			{
+				BestPickup = HitPickup;
+			}
+		}
+	}
+
+	// 2. Generous sphere sweep fallback (75cm radius) for easy pickup without pixel-perfect aim
+	if (BestPickup == nullptr)
+	{
+		TArray<FHitResult> SweepHits;
+		const FCollisionShape SweepSphere = FCollisionShape::MakeSphere(75.f);
+		if (GetWorld()->SweepMultiByChannel(SweepHits, Start, End, FQuat::Identity, ECC_Visibility, SweepSphere, QueryParams))
+		{
+			float BestDistSq = FLT_MAX;
+			const FVector PlayerLoc = GetActorLocation();
+			for (const FHitResult& Hit : SweepHits)
+			{
+				if (APickupable* Candidate = Cast<APickupable>(Hit.GetActor()))
+				{
+					if (Candidate->CanBePickedUpBy(this))
+					{
+						const float DistSq = FVector::DistSquared(PlayerLoc, Candidate->GetActorLocation());
+						if (DistSq < BestDistSq)
+						{
+							BestDistSq = DistSq;
+							BestPickup = Candidate;
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// 3. Nearby overlap fallback (160cm radius around player)
+	if (BestPickup == nullptr)
+	{
+		TArray<FOverlapResult> Overlaps;
+		const FCollisionShape OverlapSphere = FCollisionShape::MakeSphere(160.f);
+		if (GetWorld()->OverlapMultiByChannel(Overlaps, GetActorLocation(), FQuat::Identity, ECC_Visibility, OverlapSphere, QueryParams))
+		{
+			float BestDistSq = FLT_MAX;
+			const FVector PlayerLoc = GetActorLocation();
+			for (const FOverlapResult& Ov : Overlaps)
+			{
+				if (APickupable* Candidate = Cast<APickupable>(Ov.GetActor()))
+				{
+					if (Candidate->CanBePickedUpBy(this))
+					{
+						const float DistSq = FVector::DistSquared(PlayerLoc, Candidate->GetActorLocation());
+						if (DistSq < BestDistSq)
+						{
+							BestDistSq = DistSq;
+							BestPickup = Candidate;
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if (BestPickup != nullptr)
+	{
+		if (HasAuthority())
+		{
+			BestPickup->TryPickup(this);
+		}
+		else
+		{
+			ServerTryPickup(BestPickup);
 		}
 	}
 }
@@ -437,7 +554,7 @@ void AHuntOrDieCharacter::ApplySprintSpeed(bool bShouldSprint)
 
 void AHuntOrDieCharacter::ServerUseItem_Implementation(int32 SlotIndex)
 {
-	const int32 ClampedIndex = FMath::Clamp(SlotIndex, 0, 5);
+	const int32 ClampedIndex = FMath::Clamp(SlotIndex, 0, 6);
 	ActiveHotbarSlotIndex = ClampedIndex;
 	HandleUseItemServer(ClampedIndex);
 }
@@ -483,7 +600,9 @@ void AHuntOrDieCharacter::HandleUseItemServer(int32 ClampedIndex)
 		}
 		else if (AEnergyDrink* Drink = Cast<AEnergyDrink>(CurrentHeldActor))
 		{
+			UAnimMontage* DrinkMontage = CurrentHeldItemData->UseMontage ? CurrentHeldItemData->UseMontage.Get() : Drink->GetUseMontage();
 			Drink->Consume(this);
+			MulticastPlayConsumeEnergyDrinkMontage(DrinkMontage, CurrentHeldItemData);
 		}
 		else if (CurrentHeldActor != nullptr)
 		{
@@ -542,7 +661,7 @@ void AHuntOrDieCharacter::HandleUseItemServer(int32 ClampedIndex)
 
 void AHuntOrDieCharacter::SelectHotbarSlot(int32 SlotIndex)
 {
-	const int32 ClampedIndex = FMath::Clamp(SlotIndex, 0, 5);
+	const int32 ClampedIndex = FMath::Clamp(SlotIndex, 0, 6);
 	ActiveHotbarSlotIndex = ClampedIndex;
 	OnHotbarSlotSelected.Broadcast(ActiveHotbarSlotIndex);
 
@@ -558,7 +677,7 @@ void AHuntOrDieCharacter::SelectHotbarSlot(int32 SlotIndex)
 
 void AHuntOrDieCharacter::ActivateWheelSlot(int32 SlotIndex)
 {
-	const int32 ClampedIndex = FMath::Clamp(SlotIndex, 0, 5);
+	const int32 ClampedIndex = FMath::Clamp(SlotIndex, 0, 6);
 	ActiveHotbarSlotIndex = ClampedIndex;
 	OnHotbarSlotSelected.Broadcast(ActiveHotbarSlotIndex);
 
@@ -574,7 +693,7 @@ void AHuntOrDieCharacter::ActivateWheelSlot(int32 SlotIndex)
 
 void AHuntOrDieCharacter::ServerActivateWheelSlot_Implementation(int32 SlotIndex)
 {
-	const int32 ClampedIndex = FMath::Clamp(SlotIndex, 0, 5);
+	const int32 ClampedIndex = FMath::Clamp(SlotIndex, 0, 6);
 	ActiveHotbarSlotIndex = ClampedIndex;
 	HandleActivateWheelSlotServer(ClampedIndex);
 }
@@ -606,6 +725,7 @@ void AHuntOrDieCharacter::UseEnergyDrink(int32 SlotIndex)
 
 	if (InventoryComponent->DeductFromSlot(SlotIndex, 1))
 	{
+		UAnimMontage* MontageToPlay = ItemData->UseMontage;
 		if (UWorld* World = GetWorld())
 		{
 			TSubclassOf<AEnergyDrink> DrinkClass = AEnergyDrink::StaticClass();
@@ -617,26 +737,121 @@ void AHuntOrDieCharacter::UseEnergyDrink(int32 SlotIndex)
 			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 			if (AEnergyDrink* TempDrink = World->SpawnActor<AEnergyDrink>(DrinkClass, GetActorLocation(), FRotator::ZeroRotator, Params))
 			{
+				if (MontageToPlay == nullptr)
+				{
+					MontageToPlay = TempDrink->GetUseMontage();
+				}
 				TempDrink->Consume(this);
 				TempDrink->Destroy();
 			}
 		}
 
-		MulticastPlayConsumeEnergyDrinkMontage();
+		MulticastPlayConsumeEnergyDrinkMontage(MontageToPlay, ItemData);
 		UE_LOG(LogHuntOrDie, Log, TEXT("[HOD-TRACE] UseEnergyDrink: Player='%s', Slot=%d, Item='%s'"),
 			*GetNameSafe(this), SlotIndex, *ItemData->GetName());
 	}
 }
 
-void AHuntOrDieCharacter::MulticastPlayConsumeEnergyDrinkMontage_Implementation()
+void AHuntOrDieCharacter::MulticastPlayConsumeEnergyDrinkMontage_Implementation(UAnimMontage* OverrideMontage, UItemDataAsset* ConsumedItemData)
 {
-	if (ConsumeEnergyDrinkMontage != nullptr && GetMesh() != nullptr)
+	ClearActiveDrinkMesh();
+
+	if (IsLocallyControlled() && ConsumedItemData != nullptr)
 	{
-		if (UAnimInstance* AnimInst = GetMesh()->GetAnimInstance())
+		const FString IdStr = ConsumedItemData->ItemID.ToString().ToLower();
+		const FString AssetStr = ConsumedItemData->GetName().ToLower();
+		if (IdStr.Contains(TEXT("bluecow")) || IdStr.Contains(TEXT("dilistir")) || AssetStr.Contains(TEXT("dilistir")))
 		{
-			AnimInst->Montage_Play(ConsumeEnergyDrinkMontage, 1.0f);
+			if (APlayerController* PC = Cast<APlayerController>(GetController()))
+			{
+				PC->ClientStartCameraShake(UBluecowDrinkCameraShake::StaticClass(), 1.0f);
+			}
+			OnLocalDrinkFeedback.Broadcast(EDrinkFeedbackType::Bluecow, 15.f);
+		}
+		else if (IdStr.Contains(TEXT("slime")) || AssetStr.Contains(TEXT("slime")))
+		{
+			OnLocalDrinkFeedback.Broadcast(EDrinkFeedbackType::Slime, 15.f);
 		}
 	}
+
+	UAnimMontage* MontageToPlay = OverrideMontage != nullptr ? OverrideMontage : ConsumeEnergyDrinkMontage.Get();
+	if (MontageToPlay == nullptr || GetMesh() == nullptr)
+	{
+		return;
+	}
+
+	UAnimInstance* AnimInst = GetMesh()->GetAnimInstance();
+	if (AnimInst == nullptr)
+	{
+		return;
+	}
+
+	const float PlayedLen = AnimInst->Montage_Play(MontageToPlay, 1.0f);
+	if (PlayedLen <= 0.f)
+	{
+		return;
+	}
+
+	// Attach the drink mesh to HandGrip_R locally on Server and every Client
+	UStaticMesh* DrinkStaticMesh = ConsumedItemData ? ConsumedItemData->WorldMesh.Get() : nullptr;
+	if (DrinkStaticMesh == nullptr && ConsumedItemData != nullptr && ConsumedItemData->HeldActorClass != nullptr)
+	{
+		if (const APickupable* DefaultPickup = Cast<APickupable>(ConsumedItemData->HeldActorClass->GetDefaultObject()))
+		{
+			if (const UStaticMeshComponent* DefaultMeshComp = DefaultPickup->GetItemMesh())
+			{
+				DrinkStaticMesh = DefaultMeshComp->GetStaticMesh();
+			}
+		}
+	}
+
+	if (DrinkStaticMesh != nullptr)
+	{
+		UStaticMeshComponent* DrinkMeshComp = NewObject<UStaticMeshComponent>(this);
+		DrinkMeshComp->SetStaticMesh(DrinkStaticMesh);
+		DrinkMeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		DrinkMeshComp->SetSimulatePhysics(false);
+		DrinkMeshComp->SetCastShadow(false);
+		DrinkMeshComp->RegisterComponent();
+
+		const FName HandSocket(TEXT("BlueCow_lSocket"));
+		const FName TargetSocket = GetMesh()->DoesSocketExist(HandSocket) ? HandSocket : FName(TEXT("hand_l"));
+		DrinkMeshComp->AttachToComponent(GetMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale, TargetSocket);
+		if (ConsumedItemData != nullptr)
+		{
+			DrinkMeshComp->SetRelativeLocation(ConsumedItemData->AttachLocationOffset);
+			DrinkMeshComp->SetRelativeRotation(ConsumedItemData->AttachRotationOffset);
+			DrinkMeshComp->SetRelativeScale3D(ConsumedItemData->AttachScale);
+		}
+		ActiveDrinkMeshComponent = DrinkMeshComp;
+	}
+
+	DrinkMontageEndedDelegate.BindUObject(this, &AHuntOrDieCharacter::OnDrinkMontageEnded);
+	AnimInst->Montage_SetEndDelegate(DrinkMontageEndedDelegate, MontageToPlay);
+
+	UE_LOG(LogHuntOrDie, Log, TEXT("[HOD-TRACE] Drink Montage [%s]: Player='%s' -> Playing '%s' (Len=%.2fs, Mesh='%s')"),
+		HasAuthority() ? TEXT("Server") : TEXT("Client"),
+		*GetNameSafe(this), *GetNameSafe(MontageToPlay), PlayedLen, *GetNameSafe(DrinkStaticMesh));
+}
+
+void AHuntOrDieCharacter::OnDrinkMontageEnded(UAnimMontage* Montage, bool bInterrupted)
+{
+	ClearActiveDrinkMesh();
+}
+
+void AHuntOrDieCharacter::ClearActiveDrinkMesh()
+{
+	if (ActiveDrinkMeshComponent != nullptr)
+	{
+		ActiveDrinkMeshComponent->DestroyComponent();
+		ActiveDrinkMeshComponent = nullptr;
+	}
+}
+
+void AHuntOrDieCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	ClearActiveDrinkMesh();
+	Super::EndPlay(EndPlayReason);
 }
 
 void AHuntOrDieCharacter::HandleActivateWheelSlotServer(int32 ClampedIndex)
@@ -674,7 +889,7 @@ void AHuntOrDieCharacter::HandleActivateWheelSlotServer(int32 ClampedIndex)
 
 void AHuntOrDieCharacter::ServerSelectHotbarSlot_Implementation(int32 SlotIndex)
 {
-	const int32 ClampedIndex = FMath::Clamp(SlotIndex, 0, 5);
+	const int32 ClampedIndex = FMath::Clamp(SlotIndex, 0, 6);
 	ActiveHotbarSlotIndex = ClampedIndex;
 	HandleSelectHotbarSlotServer(ClampedIndex);
 }
@@ -915,7 +1130,14 @@ void AHuntOrDieCharacter::AttachHeldActorForPerspective(AActor* ActorToAttach)
 
 	ActorToAttach->AttachToComponent(TargetMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, TargetSocket);
 
-	if (ItemData != nullptr)
+	if (ActorToAttach->IsA<ASword>())
+	{
+		// Axe snaps directly to the hand socket with zero DataAsset offset
+		ActorToAttach->SetActorRelativeLocation(FVector::ZeroVector);
+		ActorToAttach->SetActorRelativeRotation(FRotator::ZeroRotator);
+		ActorToAttach->SetActorRelativeScale3D(FVector::OneVector);
+	}
+	else if (ItemData != nullptr)
 	{
 		ActorToAttach->SetActorRelativeLocation(ItemData->AttachLocationOffset);
 		ActorToAttach->SetActorRelativeRotation(ItemData->AttachRotationOffset);
@@ -934,6 +1156,7 @@ void AHuntOrDieCharacter::ServerTryPickup_Implementation(APickupable* TargetPick
 void AHuntOrDieCharacter::PossessedBy(AController* NewController)
 {
 	Super::PossessedBy(NewController);
+	FallDuration = 0.0f;
 
 	if (!HasAuthority() || NewController == nullptr || InventoryComponent == nullptr)
 	{
@@ -963,6 +1186,9 @@ void AHuntOrDieCharacter::PossessedBy(AController* NewController)
 
 void AHuntOrDieCharacter::HandlePlayerDeath()
 {
+	FallDuration = 0.0f;
+	ClearActiveDrinkMesh();
+
 	// Both server & clients: disable movement/collision and enter ragdoll
 	if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
 	{
@@ -1337,7 +1563,18 @@ void AHuntOrDieCharacter::ExecuteSpearThrowRelease()
 		LaunchedSpear->LaunchAsProjectile(LaunchDir, this);
 	}
 
-	// Consume the held spear so switching slots won't return a phantom copy
+	// Consume the held spear from inventory (if not already deducted on equip) so switching slots won't return a phantom copy
+	if (CurrentHeldItemData != nullptr && !CurrentHeldItemData->bDeductQuantityOnEquip && InventoryComponent != nullptr)
+	{
+		if (CurrentHeldSlotIndex != INDEX_NONE)
+		{
+			InventoryComponent->DeductFromSlot(CurrentHeldSlotIndex, 1);
+		}
+		else
+		{
+			InventoryComponent->RemoveItem(CurrentHeldItemData, 1);
+		}
+	}
 	bCurrentHeldConsumed = true;
 	bHasSpearEquipped = false;
 	bIsAimingSpear = false;

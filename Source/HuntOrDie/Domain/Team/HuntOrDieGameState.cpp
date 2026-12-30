@@ -1,4 +1,7 @@
 #include "HuntOrDieGameState.h"
+#include "Engine/World.h"
+#include "HuntOrDie.h"
+#include "HuntOrDieGameMode.h"
 #include "HuntOrDiePlayerState.h"
 #include "Net/UnrealNetwork.h"
 
@@ -23,7 +26,7 @@ void AHuntOrDieGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 
 void AHuntOrDieGameState::AddTeamScoreServer(EHuntOrDieTeam Team, int32 Amount)
 {
-	if (!HasAuthority() || Amount <= 0)
+	if (!HasAuthority() || Amount <= 0 || bIsMatchOver)
 	{
 		return;
 	}
@@ -39,6 +42,19 @@ void AHuntOrDieGameState::AddTeamScoreServer(EHuntOrDieTeam Team, int32 Amount)
 		TeamBScore += Amount;
 		OnRep_TeamBScore();
 		ForceNetUpdate();
+	}
+
+	if (Team != EHuntOrDieTeam::None && GetTeamScore(Team) >= TargetSausagesPerPlayer)
+	{
+		if (UWorld* World = GetWorld())
+		{
+			if (AHuntOrDieGameMode* HDGM = World->GetAuthGameMode<AHuntOrDieGameMode>())
+			{
+				UE_LOG(LogHuntOrDie, Log, TEXT("[HOD-TRACE] Target %d Sausages Reached by %s -> Ending Match!"),
+					TargetSausagesPerPlayer, Team == EHuntOrDieTeam::TeamA ? TEXT("TeamA") : TEXT("TeamB"));
+				HDGM->EndMatchWithWinner(Team);
+			}
+		}
 	}
 }
 

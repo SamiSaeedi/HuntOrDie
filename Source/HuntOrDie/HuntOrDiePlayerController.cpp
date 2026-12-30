@@ -2,7 +2,10 @@
 
 
 #include "HuntOrDiePlayerController.h"
+#include "Components/AudioComponent.h"
 #include "EnhancedInputSubsystems.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
 #include "Engine/LocalPlayer.h"
 #include "InputMappingContext.h"
 #include "HuntOrDieCameraManager.h"
@@ -40,6 +43,14 @@ void AHuntOrDiePlayerController::BeginPlay()
 				ServerSetChosenDisplayName(Sub->GetLocalPlayerTeamName());
 			}
 		}
+
+		if (GameplayMusicComponent == nullptr)
+		{
+			if (USoundBase* GameMusic = LoadObject<USoundBase>(nullptr, TEXT("/Game/Meusick/white_records-dark-gladiator-epic-background-music-for-video-stories-37-second-490015.white_records-dark-gladiator-epic-background-music-for-video-stories-37-second-490015")))
+			{
+				GameplayMusicComponent = UGameplayStatics::SpawnSound2D(this, GameMusic, 0.447f);
+			}
+		}
 	}
 
 	// only spawn touch controls on local player controllers
@@ -60,6 +71,16 @@ void AHuntOrDiePlayerController::BeginPlay()
 		}
 
 	}
+}
+
+void AHuntOrDiePlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (GameplayMusicComponent != nullptr)
+	{
+		GameplayMusicComponent->Stop();
+		GameplayMusicComponent = nullptr;
+	}
+	Super::EndPlay(EndPlayReason);
 }
 
 void AHuntOrDiePlayerController::SetupInputComponent()

@@ -76,7 +76,7 @@ protected:
 	int32 RemainingMatchSeconds = 600;
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_MatchStateChanged, Category = "Match")
-	int32 TargetSausagesPerPlayer = 15;
+	int32 TargetSausagesPerPlayer = 5;
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_MatchStateChanged, Category = "Match")
 	int32 OvertimeCount = 0;

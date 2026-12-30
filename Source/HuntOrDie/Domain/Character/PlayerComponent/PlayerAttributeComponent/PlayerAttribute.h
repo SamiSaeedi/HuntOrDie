@@ -6,6 +6,7 @@
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnHealthChanged, float, CurrentHealth, float, MaxHealth);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnStaminaChanged, float, CurrentStamina, float, MaxStamina);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnDamageTaken, float, DamageAmount);
 
 /**
  * Server-authoritative component that manages the player's health and stamina attributes.
@@ -40,6 +41,13 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Attributes|Stamina")
 	void RestoreStamina(float Amount);
 
+	/** Grants temporary invulnerability (zero incoming damage) for DurationSeconds. Server-authoritative. */
+	UFUNCTION(BlueprintCallable, Category = "Attributes|Health")
+	void GrantInvulnerability(float DurationSeconds = 10.0f);
+
+	UFUNCTION(BlueprintPure, Category = "Attributes|Health")
+	bool IsInvulnerable() const { return bIsInvulnerable; }
+
 	UFUNCTION(BlueprintPure, Category = "Attributes|Health")
 	float GetHealth() const { return Health; }
 
@@ -62,6 +70,10 @@ public:
 	/** Broadcast on server and clients whenever Stamina changes. */
 	UPROPERTY(BlueprintAssignable, Category = "Attributes|Events")
 	FOnStaminaChanged OnStaminaChanged;
+
+	/** Broadcast on server and owning/replicated clients when Health decreases from damage. */
+	UPROPERTY(BlueprintAssignable, Category = "Attributes|Events")
+	FOnDamageTaken OnDamageTaken;
 
 protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_Health, Category = "Attributes|Health")
@@ -86,14 +98,23 @@ protected:
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Attributes|Stamina")
 	bool bIsSprinting;
 
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_IsInvulnerable, Category = "Attributes|Health")
+	bool bIsInvulnerable = false;
+
+	FTimerHandle InvulnerabilityTimerHandle;
+
 	UFUNCTION()
 	void OnRep_Health(float OldHealth);
 
 	UFUNCTION()
 	void OnRep_Stamina(float OldStamina);
 
+	UFUNCTION()
+	void OnRep_IsInvulnerable();
+
 private:
 	bool HasServerAuthority() const;
 	void ConsumeStamina(float DeltaTime);
 	void RegenerateStamina(float DeltaTime);
+	void ClearInvulnerabilityServer();
 };

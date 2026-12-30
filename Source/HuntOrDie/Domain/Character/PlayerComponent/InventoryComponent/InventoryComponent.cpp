@@ -22,7 +22,7 @@ void UInventoryComponent::BeginPlay()
 
 void UInventoryComponent::EnsureHotbarSlots()
 {
-	constexpr int32 NumWheelSlots = 6;
+	constexpr int32 NumWheelSlots = 7;
 	if (Slots.Num() < NumWheelSlots)
 	{
 		Slots.SetNum(NumWheelSlots);
@@ -54,9 +54,9 @@ int32 UInventoryComponent::AddItem(UItemDataAsset* ItemData, int32 Quantity)
 	const int32 SlotStackLimit = FMath::Clamp(ItemData->MaxStackSize, 1, DefaultCap == 1 ? 1 : 3);
 	int32 Remaining = Quantity;
 
-	// Resolve dedicated slot 0..5 (0: Sword, 1: Spear, 2: Meat, 3: Sausage, 4: Stamina Drink, 5: Health Drink)
+	// Resolve dedicated slot 0..6 (0: Axe, 1: Spear, 2: Meat, 3: Sausage, 4: Bluecow, 5: Wodja, 6: Slime)
 	int32 TargetSlot = ItemData->PreferredSlotIndex;
-	if (TargetSlot < 0 || TargetSlot >= 6)
+	if (TargetSlot < 0 || TargetSlot >= 7)
 	{
 		const FString IdStr = ItemData->ItemID.ToString().ToLower();
 		const FString AssetStr = ItemData->GetName().ToLower();
@@ -64,11 +64,12 @@ int32 UInventoryComponent::AddItem(UItemDataAsset* ItemData, int32 Quantity)
 		else if (IdStr.Contains(TEXT("spear")) || AssetStr.Contains(TEXT("spear"))) TargetSlot = 1;
 		else if (IdStr.Contains(TEXT("meat")) || AssetStr.Contains(TEXT("meat")) || ItemData->ItemType == EItemType::Resource) TargetSlot = 2;
 		else if (IdStr.Contains(TEXT("sausage")) || AssetStr.Contains(TEXT("sausage")) || ItemData->ItemType == EItemType::Processed) TargetSlot = 3;
-		else if (IdStr.Contains(TEXT("health")) || AssetStr.Contains(TEXT("health"))) TargetSlot = 5;
-		else if (ItemData->ItemType == EItemType::Consumable || IdStr.Contains(TEXT("dilistir")) || IdStr.Contains(TEXT("stamina"))) TargetSlot = 4;
+		else if (IdStr.Contains(TEXT("wodja")) || AssetStr.Contains(TEXT("wodja")) || IdStr.Contains(TEXT("vodja")) || AssetStr.Contains(TEXT("vodja"))) TargetSlot = 5;
+		else if (IdStr.Contains(TEXT("slime")) || AssetStr.Contains(TEXT("slime")) || IdStr.Contains(TEXT("health")) || AssetStr.Contains(TEXT("health"))) TargetSlot = 6;
+		else if (ItemData->ItemType == EItemType::Consumable || IdStr.Contains(TEXT("bluecow")) || AssetStr.Contains(TEXT("bluecow")) || IdStr.Contains(TEXT("dilistir")) || IdStr.Contains(TEXT("delestir")) || IdStr.Contains(TEXT("stamina"))) TargetSlot = 4;
 	}
 
-	if (TargetSlot >= 0 && TargetSlot < 6 && Slots.IsValidIndex(TargetSlot))
+	if (TargetSlot >= 0 && TargetSlot < 7 && Slots.IsValidIndex(TargetSlot))
 	{
 		FInventorySlot& DedicatedSlot = Slots[TargetSlot];
 		if (DedicatedSlot.IsEmpty())
@@ -129,7 +130,7 @@ int32 UInventoryComponent::RemoveItem(UItemDataAsset* ItemData, int32 Quantity)
 
 		if (Slot.Quantity <= 0)
 		{
-			if (Index < 5)
+			if (Index < 7)
 			{
 				Slot = FInventorySlot();
 			}
@@ -177,7 +178,7 @@ bool UInventoryComponent::DeductFromSlot(int32 SlotIndex, int32 Quantity)
 	Slot.Quantity -= Quantity;
 	if (Slot.Quantity <= 0)
 	{
-		if (SlotIndex < 5)
+		if (SlotIndex < 7)
 		{
 			Slot = FInventorySlot();
 		}
