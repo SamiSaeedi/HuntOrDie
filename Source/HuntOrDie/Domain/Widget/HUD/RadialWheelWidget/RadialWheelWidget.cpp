@@ -42,6 +42,11 @@ URadialWheelWidget::URadialWheelWidget(const FObjectInitializer& ObjectInitializ
 	: Super(ObjectInitializer)
 {
 	EnsureDefaultSlotConfigs();
+	if (USoundBase* InvSound = LoadObject<USoundBase>(nullptr, TEXT("/Game/Meusick/tommasomotteran-inventory-open-sound-effect-fantasy-game-ui-amp-book-pages-640957.tommasomotteran-inventory-open-sound-effect-fantasy-game-ui-amp-book-pages-640957")))
+	{
+		WheelOpenSound = InvSound;
+		WheelSelectSound = InvSound;
+	}
 }
 
 void URadialWheelWidget::EnsureDefaultSlotConfigs()
@@ -52,7 +57,7 @@ void URadialWheelWidget::EnsureDefaultSlotConfigs()
 	}
 
 	SlotConfigs.SetNum(NumWheelSlots);
-	SlotConfigs[0].DefaultLabel = FText::FromString(TEXT("Sword"));
+	SlotConfigs[0].DefaultLabel = FText::FromString(TEXT("Axe"));
 	SlotConfigs[0].MaxCapacity = 1;
 
 	SlotConfigs[1].DefaultLabel = FText::FromString(TEXT("Spear"));
@@ -64,11 +69,14 @@ void URadialWheelWidget::EnsureDefaultSlotConfigs()
 	SlotConfigs[3].DefaultLabel = FText::FromString(TEXT("Sausage"));
 	SlotConfigs[3].MaxCapacity = 3;
 
-	SlotConfigs[4].DefaultLabel = FText::FromString(TEXT("Stamina Drink"));
+	SlotConfigs[4].DefaultLabel = FText::FromString(TEXT("Bluecow"));
 	SlotConfigs[4].MaxCapacity = 3;
 
-	SlotConfigs[5].DefaultLabel = FText::FromString(TEXT("Health Drink"));
+	SlotConfigs[5].DefaultLabel = FText::FromString(TEXT("Wodja"));
 	SlotConfigs[5].MaxCapacity = 3;
+
+	SlotConfigs[6].DefaultLabel = FText::FromString(TEXT("Slime"));
+	SlotConfigs[6].MaxCapacity = 3;
 }
 
 TSharedRef<SWidget> URadialWheelWidget::RebuildWidget()
@@ -80,7 +88,19 @@ TSharedRef<SWidget> URadialWheelWidget::RebuildWidget()
 		UCanvasPanel* RootCanvas = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("WheelRootCanvas"));
 		WidgetTree->RootWidget = RootCanvas;
 
-		constexpr float WheelSize = 520.f;
+		// Full-screen frosted background blur (only visible while Radial Wheel itself is Visible)
+		UBackgroundBlur* FullscreenBlur = WidgetTree->ConstructWidget<UBackgroundBlur>(UBackgroundBlur::StaticClass(), TEXT("WheelFullscreenBlur"));
+		FullscreenBlur->SetBlurStrength(10.f);
+		UBorder* BlurTint = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+		BlurTint->SetBrushColor(FLinearColor(0.02f, 0.02f, 0.04f, 0.35f));
+		FullscreenBlur->SetContent(BlurTint);
+		if (UCanvasPanelSlot* FullBlurSlot = RootCanvas->AddChildToCanvas(FullscreenBlur))
+		{
+			FullBlurSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
+			FullBlurSlot->SetOffsets(FMargin(0.f));
+		}
+
+		constexpr float WheelSize = 1040.f;
 		constexpr float HalfWheel = WheelSize * 0.5f;
 
 		UCanvasPanel* WheelCanvas = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("WheelLocalCanvas"));
@@ -114,10 +134,10 @@ TSharedRef<SWidget> URadialWheelWidget::RebuildWidget()
 			RSlot->SetOffsets(FMargin(0.f));
 		}
 
-		// Center Circle: [Current Count | Item Name | Max Count]
+		// Center Circle (2x)
 		UBorder* CenterCircle = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-		CenterCircle->SetBrush(MakeWheelBrush(FLinearColor(0.04f, 0.04f, 0.07f, 0.92f), HighlightPurpleAccent, 95.f, 2.0f));
-		CenterCircle->SetPadding(FMargin(12.f));
+		CenterCircle->SetBrush(MakeWheelBrush(FLinearColor(0.04f, 0.04f, 0.07f, 0.92f), HighlightPurpleAccent, 190.f, 2.5f));
+		CenterCircle->SetPadding(FMargin(24.f));
 		CenterCircle->SetHorizontalAlignment(HAlign_Center);
 		CenterCircle->SetVerticalAlignment(VAlign_Center);
 
@@ -129,7 +149,7 @@ TSharedRef<SWidget> URadialWheelWidget::RebuildWidget()
 		CenterItemNameText->SetAutoWrapText(true);
 		{
 			FSlateFontInfo F = CenterItemNameText->GetFont();
-			F.Size = 15;
+			F.Size = 28;
 			CenterItemNameText->SetFont(F);
 		}
 		CenterItemNameText->SetColorAndOpacity(FSlateColor(FLinearColor::White));
@@ -140,13 +160,13 @@ TSharedRef<SWidget> URadialWheelWidget::RebuildWidget()
 		CenterCountText->SetJustification(ETextJustify::Center);
 		{
 			FSlateFontInfo F = CenterCountText->GetFont();
-			F.Size = 15;
+			F.Size = 26;
 			CenterCountText->SetFont(F);
 		}
 		CenterCountText->SetColorAndOpacity(FSlateColor(FLinearColor(0.85f, 0.85f, 0.92f, 1.f)));
 		if (UVerticalBoxSlot* CS = CenterVBox->AddChildToVerticalBox(CenterCountText))
 		{
-			CS->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
+			CS->SetPadding(FMargin(0.f, 8.f, 0.f, 0.f));
 		}
 
 		CenterHintText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
@@ -154,13 +174,13 @@ TSharedRef<SWidget> URadialWheelWidget::RebuildWidget()
 		CenterHintText->SetJustification(ETextJustify::Center);
 		{
 			FSlateFontInfo F = CenterHintText->GetFont();
-			F.Size = 10;
+			F.Size = 18;
 			CenterHintText->SetFont(F);
 		}
 		CenterHintText->SetColorAndOpacity(FSlateColor(FLinearColor(0.75f, 0.75f, 0.85f, 0.85f)));
 		if (UVerticalBoxSlot* HS = CenterVBox->AddChildToVerticalBox(CenterHintText))
 		{
-			HS->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
+			HS->SetPadding(FMargin(0.f, 10.f, 0.f, 0.f));
 		}
 
 		CenterCircle->SetContent(CenterVBox);
@@ -168,34 +188,36 @@ TSharedRef<SWidget> URadialWheelWidget::RebuildWidget()
 		{
 			CSlot->SetAnchors(FAnchors(0.5f, 0.5f, 0.5f, 0.5f));
 			CSlot->SetAlignment(FVector2D(0.5f, 0.5f));
-			CSlot->SetSize(FVector2D(190.f, 190.f));
+			CSlot->SetSize(FVector2D(380.f, 380.f));
 		}
 
-		// 6 Dedicated Clockwise Wedges (60 deg each) starting at 12 o'clock (-90 deg)
+		// 7 Dedicated Clockwise Wedges (2x) starting at 12 o'clock (-90 deg)
 		WedgeBorders.Reset();
 		WedgeIcons.Reset();
 		WedgeCounts.Reset();
 
-		constexpr float WedgeRadius = 175.f;
-		constexpr float WedgeSize = 92.f;
+		constexpr float WedgeRadius = 350.f;
+		constexpr float WedgeSize = 172.f;
 
 		for (int32 i = 0; i < NumWheelSlots; ++i)
 		{
-			const float AngleDeg = -90.f + (i * 60.f);
+			const float AngleDeg = -90.f + (i * (360.f / static_cast<float>(NumWheelSlots)));
 			const float AngleRad = FMath::DegreesToRadians(AngleDeg);
 			const float PosX = HalfWheel + FMath::Cos(AngleRad) * WedgeRadius;
 			const float PosY = HalfWheel + FMath::Sin(AngleRad) * WedgeRadius;
 
 			UBorder* WedgeBorder = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-			WedgeBorder->SetBrush(MakeWheelBrush(FLinearColor(0.10f, 0.10f, 0.15f, 0.86f), FLinearColor(0.32f, 0.30f, 0.42f, 0.75f), 14.f, 1.5f));
-			WedgeBorder->SetPadding(FMargin(6.f));
+			WedgeBorder->SetBrush(MakeWheelBrush(FLinearColor(0.10f, 0.10f, 0.15f, 0.86f), FLinearColor(0.32f, 0.30f, 0.42f, 0.75f), 24.f, 2.0f));
+			WedgeBorder->SetPadding(FMargin(12.f));
 
 			UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+			WedgeBorder->SetHorizontalAlignment(HAlign_Center);
+			WedgeBorder->SetVerticalAlignment(VAlign_Center);
 			WedgeBorder->SetContent(Row);
 
 			USizeBox* IconBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-			IconBox->SetWidthOverride(44.f);
-			IconBox->SetHeightOverride(44.f);
+			IconBox->SetWidthOverride(96.f);
+			IconBox->SetHeightOverride(96.f);
 			UImage* IconImg = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass());
 			IconImg->SetVisibility(ESlateVisibility::Collapsed);
 			IconBox->AddChild(IconImg);
@@ -207,6 +229,7 @@ TSharedRef<SWidget> URadialWheelWidget::RebuildWidget()
 
 			UTextBlock* CountText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
 			CountText->SetText(FText::GetEmpty());
+			CountText->SetVisibility(ESlateVisibility::Collapsed);
 			CountText->SetColorAndOpacity(FSlateColor(HighlightYellowAccent));
 			{
 				FSlateFontInfo CF = CountText->GetFont();
@@ -307,6 +330,10 @@ void URadialWheelWidget::OpenWheel()
 	HoveredSlotIndex = INDEX_NONE;
 	UpdateWedgeHighlights();
 	SetVisibility(ESlateVisibility::Visible);
+	if (WheelOpenSound != nullptr)
+	{
+		UGameplayStatics::PlaySound2D(this, WheelOpenSound, 0.85f);
+	}
 }
 
 void URadialWheelWidget::CloseWheel(bool bActivateHovered)
@@ -331,6 +358,10 @@ void URadialWheelWidget::ConfirmHoveredSlot()
 		{
 			if (Char->IsLocallyControlled())
 			{
+				if (WheelSelectSound != nullptr)
+				{
+					UGameplayStatics::PlaySound2D(this, WheelSelectSound, 0.85f);
+				}
 				UE_LOG(LogHuntOrDie, Log, TEXT("[HOD-TRACE] RadialWheel Release-Select: Slot=%d"), HoveredSlotIndex);
 				Char->ActivateWheelSlot(HoveredSlotIndex);
 			}
@@ -372,18 +403,19 @@ void URadialWheelWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTi
 		return;
 	}
 
-	// 6 wedges (60 deg = PI/3 each) clockwise from 12 o'clock, shifted by 30 deg (PI/6)
+	// NumWheelSlots wedges clockwise from 12 o'clock, shifted by half a sector
 	float AngleRad = FMath::Atan2(DX, -DY);
 	if (AngleRad < 0.f)
 	{
 		AngleRad += 2.f * PI;
 	}
-	float Shifted = AngleRad + (PI / 6.f);
+	const float SectorAngle = (2.f * PI) / static_cast<float>(NumWheelSlots);
+	float Shifted = AngleRad + (SectorAngle * 0.5f);
 	if (Shifted >= 2.f * PI)
 	{
 		Shifted -= 2.f * PI;
 	}
-	const int32 NewIndex = FMath::Clamp(FMath::FloorToInt(Shifted / (PI / 3.f)), 0, NumWheelSlots - 1);
+	const int32 NewIndex = FMath::Clamp(FMath::FloorToInt(Shifted / SectorAngle), 0, NumWheelSlots - 1);
 
 	if (NewIndex != HoveredSlotIndex)
 	{
@@ -431,9 +463,8 @@ void URadialWheelWidget::RefreshWheelSlots()
 
 		if (WedgeCounts.IsValidIndex(i) && WedgeCounts[i] != nullptr)
 		{
-			WedgeCounts[i]->SetText(bHasItem
-				? FText::FromString(FString::Printf(TEXT("%d"), (*Slots)[i].Quantity))
-				: FText::GetEmpty());
+			WedgeCounts[i]->SetText(FText::GetEmpty());
+			WedgeCounts[i]->SetVisibility(ESlateVisibility::Collapsed);
 		}
 	}
 

@@ -86,7 +86,6 @@ protected:
 	void FinishRespawnBanner();
 	void HandlePlayerLeftCountdownTick();
 	void RebuildGameplayHUDWidgets(bool bStartVisible);
-	void HideLegacyLinearHotbar(UUserWidget* TargetInGameWidget);
 
 	UFUNCTION()
 	void HandlePauseResumeRequested();

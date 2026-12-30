@@ -7,6 +7,7 @@
 #include "LanMenuWidget.generated.h"
 
 class AMenuGameState;
+class UAudioComponent;
 class UBackgroundBlur;
 class UBorder;
 class UCanvasPanel;
@@ -19,6 +20,8 @@ class UScrollBox;
 class USlider;
 class USoundBase;
 class UTextBlock;
+class UTexture2D;
+class UTutorialWidget;
 class UVerticalBox;
 class UWidget;
 
@@ -66,6 +69,9 @@ protected:
 	UPROPERTY(Transient)
 	TObjectPtr<USoundBase> HoverSoundAsset = nullptr;
 
+	UPROPERTY(Transient)
+	TObjectPtr<USoundBase> ClickSoundAsset = nullptr;
+
 	FLinearColor NormalTint = FLinearColor(0.14f, 0.12f, 0.22f, 0.92f);
 	FLinearColor BaseTint = FLinearColor(0.14f, 0.12f, 0.22f, 0.92f);
 	FLinearColor PressedTint = FLinearColor(0.08f, 0.06f, 0.14f, 0.98f);
@@ -81,6 +87,9 @@ protected:
 
 	UFUNCTION()
 	void OnButtonReleased();
+
+	UFUNCTION()
+	void OnButtonClicked();
 };
 
 /**
@@ -93,6 +102,8 @@ class HUNTORDIE_API ULanMenuWidget : public UUserWidget
 	GENERATED_BODY()
 
 public:
+	ULanMenuWidget(const FObjectInitializer& ObjectInitializer);
+
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
@@ -104,6 +115,10 @@ public:
 	/** Exposed hover sound slot so designers can assign any USoundBase asset in WBP_Menu. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Menu|Style")
 	TObjectPtr<USoundBase> HoverSound = nullptr;
+
+	/** Full-screen background image rendered behind the frosted-glass Main Menu panels. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Menu|Style")
+	TObjectPtr<UTexture2D> MenuBackgroundTexture = nullptr;
 
 	/** Exposed Persian font slot for localized messages (e.g., Stay Alive! / death screen). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Menu|Style")
@@ -138,6 +153,8 @@ protected:
 	UPROPERTY(Transient) TObjectPtr<UWidget> LobbyPanel;
 	UPROPERTY(Transient) TObjectPtr<UWidget> SettingsPanel;
 	UPROPERTY(Transient) TObjectPtr<UWidget> CreditsPanel;
+	UPROPERTY(Transient) TObjectPtr<UTutorialWidget> TutorialOverlay;
+	UPROPERTY(Transient) TObjectPtr<UAudioComponent> MenuMusicComponent;
 
 	// Create Game Panel Widgets
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> HostIPNoteText;
@@ -216,7 +233,11 @@ protected:
 	UFUNCTION() void OnNavJoinClicked();
 	UFUNCTION() void OnNavSettingsClicked();
 	UFUNCTION() void OnNavCreditsClicked();
+	UFUNCTION() void OnNavTutorialClicked();
+	UFUNCTION() void OnTutorialBackClicked();
 	UFUNCTION() void OnBackButtonClicked();
+	UFUNCTION() void OnOpenSurvivalAssetLink();
+	UFUNCTION() void OnOpenAnimalAssetLink();
 
 	UFUNCTION() void OnCopyHostIPClicked();
 	UFUNCTION() void OnPasteIPClicked();

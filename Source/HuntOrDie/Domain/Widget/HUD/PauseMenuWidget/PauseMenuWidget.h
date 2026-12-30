@@ -9,6 +9,7 @@ class UOverlay;
 class USlider;
 class USoundBase;
 class UTextBlock;
+class UTutorialWidget;
 class UVerticalBox;
 class UWidget;
 
@@ -55,7 +56,9 @@ protected:
 
 	UPROPERTY(Transient) TObjectPtr<UHuntOrDieMenuButton> ResumeButton;
 	UPROPERTY(Transient) TObjectPtr<UHuntOrDieMenuButton> SettingsButton;
+	UPROPERTY(Transient) TObjectPtr<UHuntOrDieMenuButton> TutorialButton;
 	UPROPERTY(Transient) TObjectPtr<UHuntOrDieMenuButton> ExitToMenuButton;
+	UPROPERTY(Transient) TObjectPtr<UTutorialWidget> TutorialOverlay;
 
 	UPROPERTY(Transient) TObjectPtr<USlider> VolumeSlider;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> VolumeValueText;
@@ -75,6 +78,8 @@ protected:
 
 	UFUNCTION() void OnResumeClicked();
 	UFUNCTION() void OnSettingsClicked();
+	UFUNCTION() void OnTutorialClicked();
+	UFUNCTION() void OnTutorialBackClicked();
 	UFUNCTION() void OnExitToMenuClicked();
 	UFUNCTION() void OnSettingsBackClicked();
 

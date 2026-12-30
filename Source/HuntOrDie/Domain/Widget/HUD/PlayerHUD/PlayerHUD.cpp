@@ -1,6 +1,5 @@
 #include "PlayerHUD.h"
 #include "Blueprint/UserWidget.h"
-#include "Blueprint/WidgetTree.h"
 #include "Components/TextBlock.h"
 #include "Domain/Character/PlayerComponent/InventoryComponent/InventoryComponent.h"
 #include "Domain/Network/HuntOrDieSessionSubsystem.h"
@@ -87,7 +86,6 @@ void APlayerHUD::RebuildGameplayHUDWidgets(bool bStartVisible)
 		{
 			InGameWidget->AddToViewport();
 			InGameWidget->SetVisibility(InitialVis);
-			HideLegacyLinearHotbar(InGameWidget);
 		}
 	}
 
@@ -116,26 +114,6 @@ void APlayerHUD::RebuildGameplayHUDWidgets(bool bStartVisible)
 	{
 		RadialWheelWidget->BindToPawn(OwningPlayerController->GetPawn());
 	}
-}
-
-void APlayerHUD::HideLegacyLinearHotbar(UUserWidget* TargetInGameWidget)
-{
-	if (!IsValid(TargetInGameWidget) || TargetInGameWidget->WidgetTree == nullptr)
-	{
-		return;
-	}
-
-	TargetInGameWidget->WidgetTree->ForEachWidget([](UWidget* Widget)
-	{
-		if (Widget != nullptr)
-		{
-			const FString Name = Widget->GetName();
-			if (Name.Contains(TEXT("Hotbar")) || Name.Contains(TEXT("SlotBox")) || Name.Contains(TEXT("InventoryBox")))
-			{
-				Widget->SetVisibility(ESlateVisibility::Collapsed);
-			}
-		}
-	});
 }
 
 void APlayerHUD::HandlePossessedPawnChanged(APawn* OldPawn, APawn* NewPawn)

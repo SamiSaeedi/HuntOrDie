@@ -81,7 +81,7 @@ void UDeathRespawnWidget::ShowDeathCountdown(int32 SecondsRemaining)
 
 	if (TitleText != nullptr)
 	{
-		TitleText->SetText(FText::FromString(TEXT("تو مردی!")));
+		TitleText->SetText(FText::FromString(TEXT("You Died!")));
 		TitleText->SetColorAndOpacity(FSlateColor(FLinearColor(0.95f, 0.15f, 0.15f, 1.f)));
 	}
 	if (CountdownText != nullptr)
@@ -97,7 +97,7 @@ void UDeathRespawnWidget::ShowRespawnedMessage()
 
 	if (TitleText != nullptr)
 	{
-		TitleText->SetText(FText::FromString(TEXT("زنده شدی، ادامه بده!")));
+		TitleText->SetText(FText::FromString(TEXT("You Respawned! Keep going!")));
 		TitleText->SetColorAndOpacity(FSlateColor(FLinearColor(0.2f, 0.95f, 0.35f, 1.f)));
 	}
 	if (CountdownText != nullptr)

@@ -1,6 +1,7 @@
 #include "LanMenuWidget.h"
 #include "AudioDevice.h"
 #include "Blueprint/WidgetTree.h"
+#include "Components/AudioComponent.h"
 #include "Components/BackgroundBlur.h"
 #include "Components/Border.h"
 #include "Components/ButtonSlot.h"
@@ -10,8 +11,10 @@
 #include "Components/EditableTextBox.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
+#include "Components/Image.h"
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
+#include "Components/ScaleBox.h"
 #include "Components/ScrollBox.h"
 #include "Components/SizeBox.h"
 #include "Components/SizeBoxSlot.h"
@@ -22,14 +25,18 @@
 #include "Components/VerticalBoxSlot.h"
 #include "Domain/Network/MenuGameMode.h"
 #include "Domain/Network/MenuGameState.h"
+#include "Domain/Widget/Tutorial/TutorialWidget.h"
 #include "Engine/Font.h"
 #include "Engine/GameInstance.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "GameFramework/GameUserSettings.h"
 #include "HAL/PlatformApplicationMisc.h"
+#include "HAL/PlatformProcess.h"
 #include "HuntOrDie.h"
 #include "Kismet/GameplayStatics.h"
 #include "Styling/SlateBrush.h"
+#include "UObject/ConstructorHelpers.h"
 
 namespace
 {
@@ -59,7 +66,10 @@ void ULanSessionJoinButton::HandleClicked()
 
 void UHuntOrDieMenuButton::ConfigureTactileButton(USoundBase* InHoverSound, const FLinearColor& InBaseTint, const FLinearColor& InPressedTint)
 {
-	HoverSoundAsset = InHoverSound;
+	HoverSoundAsset = InHoverSound != nullptr
+		? InHoverSound
+		: LoadObject<USoundBase>(nullptr, TEXT("/Game/Meusick/turning_pages-soft-ui-hover-tick-608625.turning_pages-soft-ui-hover-tick-608625"));
+	ClickSoundAsset = LoadObject<USoundBase>(nullptr, TEXT("/Game/Meusick/vadim_makes_sound-game-ui-confirm-selection-sound-2-547852.vadim_makes_sound-game-ui-confirm-selection-sound-2-547852"));
 	NormalTint = InBaseTint;
 	BaseTint = InBaseTint;
 	PressedTint = InPressedTint;
@@ -69,6 +79,7 @@ void UHuntOrDieMenuButton::ConfigureTactileButton(USoundBase* InHoverSound, cons
 	OnUnhovered.AddUniqueDynamic(this, &UHuntOrDieMenuButton::OnButtonUnhovered);
 	OnPressed.AddUniqueDynamic(this, &UHuntOrDieMenuButton::OnButtonPressed);
 	OnReleased.AddUniqueDynamic(this, &UHuntOrDieMenuButton::OnButtonReleased);
+	OnClicked.AddUniqueDynamic(this, &UHuntOrDieMenuButton::OnButtonClicked);
 }
 
 void UHuntOrDieMenuButton::SetActiveState(bool bIsActive, const FLinearColor& ActiveHighlightTint)
@@ -100,6 +111,14 @@ void UHuntOrDieMenuButton::OnButtonPressed()
 void UHuntOrDieMenuButton::OnButtonReleased()
 {
 	SetBackgroundColor(BaseTint);
+}
+
+void UHuntOrDieMenuButton::OnButtonClicked()
+{
+	if (ClickSoundAsset != nullptr)
+	{
+		UGameplayStatics::PlaySound2D(this, ClickSoundAsset, 0.85f);
+	}
 }
 
 UTextBlock* ULanMenuWidget::CreateStyledText(const FString& Text, int32 FontSize, const FLinearColor& Color, ETextJustify::Type Justify)
@@ -194,12 +213,44 @@ UHuntOrDieMenuButton* ULanMenuWidget::CreateTactileButton(const FString& LabelTe
 	return Btn;
 }
 
+ULanMenuWidget::ULanMenuWidget(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer)
+{
+	static ConstructorHelpers::FObjectFinder<UTexture2D> BgFinder(TEXT("/Game/Gemini_Generated_Image_107d8a520a008a18.Gemini_Generated_Image_107d8a520a008a18"));
+	if (BgFinder.Succeeded())
+	{
+		MenuBackgroundTexture = BgFinder.Object;
+	}
+}
+
 TSharedRef<SWidget> ULanMenuWidget::RebuildWidget()
 {
 	if (WidgetTree != nullptr && WidgetTree->RootWidget == nullptr)
 	{
 		UCanvasPanel* RootCanvas = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("MenuRootCanvas"));
 		WidgetTree->RootWidget = RootCanvas;
+
+		if (MenuBackgroundTexture == nullptr)
+		{
+			MenuBackgroundTexture = LoadObject<UTexture2D>(nullptr, TEXT("/Game/Gemini_Generated_Image_107d8a520a008a18.Gemini_Generated_Image_107d8a520a008a18"));
+		}
+
+		if (MenuBackgroundTexture != nullptr)
+		{
+			UScaleBox* BgScaleBox = WidgetTree->ConstructWidget<UScaleBox>(UScaleBox::StaticClass(), TEXT("MenuBackgroundScaleBox"));
+			BgScaleBox->SetStretch(EStretch::ScaleToFill);
+
+			UImage* BgImage = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass(), TEXT("MenuBackgroundImage"));
+			BgImage->SetBrushFromTexture(MenuBackgroundTexture, false);
+			BgScaleBox->AddChild(BgImage);
+
+			if (UCanvasPanelSlot* BgSlot = RootCanvas->AddChildToCanvas(BgScaleBox))
+			{
+				BgSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
+				BgSlot->SetOffsets(FMargin(0.f));
+				BgSlot->SetZOrder(-10);
+			}
+		}
 
 		BuildLeftNavigation(RootCanvas);
 		BuildRightPanelHost(RootCanvas);
@@ -728,43 +779,84 @@ UWidget* ULanMenuWidget::BuildSettingsPanel()
 UWidget* ULanMenuWidget::BuildCreditsPanel()
 {
 	USizeBox* WrapperBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-	WrapperBox->SetMaxDesiredWidth(520.f);
+	WrapperBox->SetMaxDesiredWidth(540.f);
 
 	UVerticalBox* Box = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	WrapperBox->AddChild(Box);
 
-	UTextBlock* Header = CreateStyledText(TEXT("Credits"), 20, FLinearColor(0.95f, 0.92f, 1.f, 1.f), ETextJustify::Center);
+	UTextBlock* Header = CreateStyledText(TEXT("CREDITS"), 22, WarningYellowAccent, ETextJustify::Center);
 	if (UVerticalBoxSlot* HS = Box->AddChildToVerticalBox(Header))
 	{
 		HS->SetPadding(FMargin(0.f, 0.f, 0.f, 16.f));
 	}
 
-	const TArray<FString> Roles = {
-		TEXT("Animator"),
-		TEXT("Gameplay Programmer"),
-		TEXT("Level Designer"),
-		TEXT("Sound Designer"),
-		TEXT("UI Designer")
-	};
-	for (const FString& Role : Roles)
+	UScrollBox* CreditsScroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass());
+	if (UVerticalBoxSlot* SS = Box->AddChildToVerticalBox(CreditsScroll))
 	{
-		UTextBlock* RoleText = CreateStyledText(Role, 12, FLinearColor(0.76f, 0.76f, 0.88f, 1.f), ETextJustify::Center);
-		if (UVerticalBoxSlot* RS = Box->AddChildToVerticalBox(RoleText))
-		{
-			RS->SetPadding(FMargin(0.f, 0.f, 0.f, 2.f));
-		}
-
-		UTextBlock* NameText = CreateStyledText(TEXT("Samyar Saeedi"), 16, WarningYellowAccent, ETextJustify::Center);
-		if (UVerticalBoxSlot* NS = Box->AddChildToVerticalBox(NameText))
-		{
-			NS->SetPadding(FMargin(0.f, 0.f, 0.f, 12.f));
-		}
+		SS->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		SS->SetPadding(FMargin(0.f, 0.f, 0.f, 14.f));
 	}
 
-	USpacer* FutureSpace = WidgetTree->ConstructWidget<USpacer>(USpacer::StaticClass());
-	if (UVerticalBoxSlot* FS = Box->AddChildToVerticalBox(FutureSpace))
+	UVerticalBox* ScrollInner = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	CreditsScroll->AddChild(ScrollInner);
+
+	UTextBlock* RoleText = CreateStyledText(TEXT("Game Designer, Game Engineer & Game Programmer"), 13, FLinearColor(0.82f, 0.82f, 0.92f, 1.f), ETextJustify::Center);
+	RoleText->SetAutoWrapText(true);
+	if (UVerticalBoxSlot* RS = ScrollInner->AddChildToVerticalBox(RoleText))
 	{
-		FS->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		RS->SetPadding(FMargin(0.f, 0.f, 0.f, 4.f));
+	}
+
+	UTextBlock* NameText = CreateStyledText(TEXT("Samyar Saeedi"), 18, WarningYellowAccent, ETextJustify::Center);
+	if (UVerticalBoxSlot* NS = ScrollInner->AddChildToVerticalBox(NameText))
+	{
+		NS->SetPadding(FMargin(0.f, 0.f, 0.f, 22.f));
+	}
+
+	UTextBlock* AssetsHeader = CreateStyledText(TEXT("Assets"), 17, WarningYellowAccent, ETextJustify::Center);
+	if (UVerticalBoxSlot* AH = ScrollInner->AddChildToVerticalBox(AssetsHeader))
+	{
+		AH->SetPadding(FMargin(0.f, 0.f, 0.f, 10.f));
+	}
+
+	UTextBlock* SurvivalLabel = CreateStyledText(TEXT("Survival Character"), 12, FLinearColor(0.78f, 0.78f, 0.88f, 1.f), ETextJustify::Center);
+	if (UVerticalBoxSlot* SL = ScrollInner->AddChildToVerticalBox(SurvivalLabel))
+	{
+		SL->SetPadding(FMargin(0.f, 0.f, 0.f, 4.f));
+	}
+
+	UHuntOrDieMenuButton* SurvivalLinkBtn = CreateTactileButton(TEXT("https://fab.com/s/1758229cc9b9"), PrimaryPurpleAccent, 11, FVector2D(340.f, 32.f));
+	SurvivalLinkBtn->OnClicked.AddUniqueDynamic(this, &ULanMenuWidget::OnOpenSurvivalAssetLink);
+	if (UVerticalBoxSlot* SB = ScrollInner->AddChildToVerticalBox(SurvivalLinkBtn))
+	{
+		SB->SetHorizontalAlignment(HAlign_Center);
+		SB->SetPadding(FMargin(0.f, 0.f, 0.f, 12.f));
+	}
+
+	UTextBlock* AnimalLabel = CreateStyledText(TEXT("Animal Package"), 12, FLinearColor(0.78f, 0.78f, 0.88f, 1.f), ETextJustify::Center);
+	if (UVerticalBoxSlot* AL = ScrollInner->AddChildToVerticalBox(AnimalLabel))
+	{
+		AL->SetPadding(FMargin(0.f, 0.f, 0.f, 4.f));
+	}
+
+	UHuntOrDieMenuButton* AnimalLinkBtn = CreateTactileButton(TEXT("https://fab.com/s/a898bbd684b4"), PrimaryPurpleAccent, 11, FVector2D(340.f, 32.f));
+	AnimalLinkBtn->OnClicked.AddUniqueDynamic(this, &ULanMenuWidget::OnOpenAnimalAssetLink);
+	if (UVerticalBoxSlot* AB = ScrollInner->AddChildToVerticalBox(AnimalLinkBtn))
+	{
+		AB->SetHorizontalAlignment(HAlign_Center);
+		AB->SetPadding(FMargin(0.f, 0.f, 0.f, 12.f));
+	}
+
+	UTextBlock* GrassLabel = CreateStyledText(TEXT("Grass & Landscape Materials"), 12, FLinearColor(0.78f, 0.78f, 0.88f, 1.f), ETextJustify::Center);
+	if (UVerticalBoxSlot* GL = ScrollInner->AddChildToVerticalBox(GrassLabel))
+	{
+		GL->SetPadding(FMargin(0.f, 0.f, 0.f, 2.f));
+	}
+
+	UTextBlock* GrassValue = CreateStyledText(TEXT("Free Megascans Assets"), 13, FLinearColor::White, ETextJustify::Center);
+	if (UVerticalBoxSlot* GV = ScrollInner->AddChildToVerticalBox(GrassValue))
+	{
+		GV->SetPadding(FMargin(0.f, 0.f, 0.f, 8.f));
 	}
 
 	UHuntOrDieMenuButton* BackBtn = CreateTactileButton(TEXT("Back"), DangerRedAccent, 12, FVector2D(120.f, 36.f));
@@ -783,6 +875,7 @@ void ULanMenuWidget::NativeConstruct()
 	if (NavJoinButton) NavJoinButton->OnClicked.AddUniqueDynamic(this, &ULanMenuWidget::OnNavJoinClicked);
 	if (NavSettingsButton) NavSettingsButton->OnClicked.AddUniqueDynamic(this, &ULanMenuWidget::OnNavSettingsClicked);
 	if (NavCreditsButton) NavCreditsButton->OnClicked.AddUniqueDynamic(this, &ULanMenuWidget::OnNavCreditsClicked);
+	if (NavTutorialButton) NavTutorialButton->OnClicked.AddUniqueDynamic(this, &ULanMenuWidget::OnNavTutorialClicked);
 
 	if (CopyHostIPButton) CopyHostIPButton->OnClicked.AddUniqueDynamic(this, &ULanMenuWidget::OnCopyHostIPClicked);
 	if (PasteIPButton) PasteIPButton->OnClicked.AddUniqueDynamic(this, &ULanMenuWidget::OnPasteIPClicked);
@@ -810,7 +903,8 @@ void ULanMenuWidget::NativeConstruct()
 			HostIPValueText->SetText(FText::FromString(Sub->GetLocalIPAddress()));
 		}
 
-		const bool bAlreadyHosting = (GetWorld() && GetWorld()->GetNetMode() == NM_ListenServer) || Sub->IsHostingLobby();
+		const bool bHasLobbyURL = (GetWorld() != nullptr && GetWorld()->URL.HasOption(TEXT("hod_lobby")));
+		const bool bAlreadyHosting = Sub->IsHostingLobby() || bHasLobbyURL;
 		if (bAlreadyHosting)
 		{
 			const FString& HostedTeam = Sub->GetLocalPlayerTeamName();
@@ -836,6 +930,14 @@ void ULanMenuWidget::NativeConstruct()
 	UpdateNavActiveStates(EMenuTab::None);
 	TryBindMenuGameState();
 	RefreshLobbyView();
+
+	if (MenuMusicComponent == nullptr)
+	{
+		if (USoundBase* MenuMusic = LoadObject<USoundBase>(nullptr, TEXT("/Game/Meusick/pink_sound-illusion-drill-hip-hop-background-music-for-video-20-second-580221.pink_sound-illusion-drill-hip-hop-background-music-for-video-20-second-580221")))
+		{
+			MenuMusicComponent = UGameplayStatics::SpawnSound2D(this, MenuMusic, 0.562f);
+		}
+	}
 }
 
 void ULanMenuWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
@@ -898,6 +1000,16 @@ void ULanMenuWidget::NativeDestruct()
 		Sub->OnLanSessionsFound.RemoveDynamic(this, &ULanMenuWidget::HandleSessionsFound);
 		Sub->OnLanStatusChanged.RemoveDynamic(this, &ULanMenuWidget::HandleStatusChanged);
 	}
+	if (MenuMusicComponent != nullptr)
+	{
+		MenuMusicComponent->FadeOut(0.4f, 0.f);
+		MenuMusicComponent = nullptr;
+	}
+	if (TutorialOverlay != nullptr)
+	{
+		TutorialOverlay->RemoveFromParent();
+		TutorialOverlay = nullptr;
+	}
 	Super::NativeDestruct();
 }
 
@@ -954,6 +1066,61 @@ void ULanMenuWidget::OnNavJoinClicked()     { SwitchToTab(EMenuTab::JoinGame); i
 void ULanMenuWidget::OnNavSettingsClicked() { SwitchToTab(EMenuTab::Settings); }
 void ULanMenuWidget::OnNavCreditsClicked()  { SwitchToTab(EMenuTab::Credits); }
 
+void ULanMenuWidget::OnOpenSurvivalAssetLink()
+{
+	FPlatformProcess::LaunchURL(TEXT("https://fab.com/s/1758229cc9b9"), nullptr, nullptr);
+}
+
+void ULanMenuWidget::OnOpenAnimalAssetLink()
+{
+	FPlatformProcess::LaunchURL(TEXT("https://fab.com/s/a898bbd684b4"), nullptr, nullptr);
+}
+
+void ULanMenuWidget::OnNavTutorialClicked()
+{
+	if (TutorialOverlay == nullptr)
+	{
+		if (APlayerController* PC = GetOwningPlayer())
+		{
+			TutorialOverlay = CreateWidget<UTutorialWidget>(PC);
+			if (MenuMusicComponent != nullptr)
+	{
+		MenuMusicComponent->FadeOut(0.4f, 0.f);
+		MenuMusicComponent = nullptr;
+	}
+	if (TutorialOverlay != nullptr)
+			{
+				TutorialOverlay->HoverSound = HoverSound;
+				TutorialOverlay->OnBackRequested.AddUniqueDynamic(this, &ULanMenuWidget::OnTutorialBackClicked);
+				TutorialOverlay->AddToViewport(20);
+			}
+		}
+	}
+
+	if (MenuMusicComponent != nullptr)
+	{
+		MenuMusicComponent->FadeOut(0.4f, 0.f);
+		MenuMusicComponent = nullptr;
+	}
+	if (TutorialOverlay != nullptr)
+	{
+		TutorialOverlay->SetVisibility(ESlateVisibility::Visible);
+	}
+}
+
+void ULanMenuWidget::OnTutorialBackClicked()
+{
+	if (MenuMusicComponent != nullptr)
+	{
+		MenuMusicComponent->FadeOut(0.4f, 0.f);
+		MenuMusicComponent = nullptr;
+	}
+	if (TutorialOverlay != nullptr)
+	{
+		TutorialOverlay->SetVisibility(ESlateVisibility::Collapsed);
+	}
+}
+
 void ULanMenuWidget::OnBackButtonClicked()
 {
 	if (CreateTeamNameInput) CreateTeamNameInput->SetIsReadOnly(false);
@@ -976,13 +1143,14 @@ void ULanMenuWidget::OnCopyHostIPClicked()
 {
 	if (const UHuntOrDieSessionSubsystem* Sub = GetSessionSubsystem())
 	{
-		const FString IP = Sub->GetLocalIPAddress();
+		const FString IP = Sub->GetLocalIPAddress().TrimStartAndEnd();
 		FPlatformApplicationMisc::ClipboardCopy(*IP);
 		if (CreateStatusText)
 		{
+			CreateStatusText->SetColorAndOpacity(FSlateColor(FLinearColor(0.30f, 0.92f, 0.45f, 1.f)));
 			CreateStatusText->SetText(FText::FromString(FString::Printf(TEXT("Host IP copied: %s"), *IP)));
 		}
-		UE_LOG(LogHuntOrDie, Log, TEXT("[HOD-TRACE] Copied Host IP to clipboard: %s"), *IP);
+		UE_LOG(LogHuntOrDie, Log, TEXT("[HOD-TRACE] Copied Host IP to clipboard: '%s'"), *IP);
 	}
 }
 
@@ -990,6 +1158,10 @@ void ULanMenuWidget::OnPasteIPClicked()
 {
 	FString Pasted;
 	FPlatformApplicationMisc::ClipboardPaste(Pasted);
+	Pasted.ReplaceInline(TEXT("\r"), TEXT(""));
+	Pasted.ReplaceInline(TEXT("\n"), TEXT(""));
+	Pasted.ReplaceInline(TEXT("\t"), TEXT(""));
+	Pasted.ReplaceInline(TEXT(" "), TEXT(""));
 	Pasted = Pasted.TrimStartAndEnd();
 	if (DirectIPInput != nullptr)
 	{
@@ -1061,7 +1233,12 @@ void ULanMenuWidget::OnRefreshClicked()
 
 void ULanMenuWidget::OnDirectConnectClicked()
 {
-	const FString IP = DirectIPInput ? DirectIPInput->GetText().ToString() : FString();
+	FString IP = DirectIPInput ? DirectIPInput->GetText().ToString() : FString();
+	IP.ReplaceInline(TEXT("\r"), TEXT(""));
+	IP.ReplaceInline(TEXT("\n"), TEXT(""));
+	IP.ReplaceInline(TEXT("\t"), TEXT(""));
+	IP.ReplaceInline(TEXT(" "), TEXT(""));
+	IP = IP.TrimStartAndEnd();
 	BeginValidatedJoin(IP, INDEX_NONE);
 }
 
@@ -1179,9 +1356,16 @@ void ULanMenuWidget::HandleSessionsFound(const TArray<FHuntOrDieLanSessionInfo>&
 void ULanMenuWidget::HandleStatusChanged(const FString& StatusMessage)
 {
 	if (CreateStatusText) CreateStatusText->SetText(FText::FromString(StatusMessage));
+	const bool bError = StatusMessage.Contains(TEXT("Invalid"))
+		|| StatusMessage.Contains(TEXT("failed"), ESearchCase::IgnoreCase)
+		|| StatusMessage.Contains(TEXT("not found"), ESearchCase::IgnoreCase);
+	if (bError && JoinLoadingOverlay != nullptr)
+	{
+		bShowingJoinLoader = false;
+		JoinLoadingOverlay->SetVisibility(ESlateVisibility::Collapsed);
+	}
 	if (DirectIPValidationText && ActiveTab == EMenuTab::JoinGame)
 	{
-		const bool bError = StatusMessage.Contains(TEXT("Invalid")) || StatusMessage.Contains(TEXT("failed")) || StatusMessage.Contains(TEXT("not found"));
 		DirectIPValidationText->SetColorAndOpacity(FSlateColor(bError ? DangerRedAccent : FLinearColor(0.30f, 0.92f, 0.45f, 1.f)));
 		DirectIPValidationText->SetText(FText::FromString(StatusMessage));
 	}

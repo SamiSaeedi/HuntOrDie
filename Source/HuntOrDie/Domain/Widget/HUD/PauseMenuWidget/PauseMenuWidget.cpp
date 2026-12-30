@@ -19,6 +19,7 @@
 #include "Components/VerticalBoxSlot.h"
 #include "Domain/Network/HuntOrDieSessionSubsystem.h"
 #include "Domain/Widget/Menu/LanMenuWidget.h"
+#include "Domain/Widget/Tutorial/TutorialWidget.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "GameFramework/GameUserSettings.h"
@@ -133,10 +134,12 @@ TSharedRef<SWidget> UPauseMenuWidget::RebuildWidget()
 
 		ResumeButton = CreateButton(TEXT("Resume"), PrimaryPurpleAccent, 14, FVector2D(280.f, 44.f));
 		SettingsButton = CreateButton(TEXT("Settings"), FLinearColor(0.16f, 0.16f, 0.23f, 0.92f), 14, FVector2D(280.f, 44.f));
+		TutorialButton = CreateButton(TEXT("Tutorial"), FLinearColor(0.16f, 0.16f, 0.23f, 0.92f), 14, FVector2D(280.f, 44.f));
 		ExitToMenuButton = CreateButton(TEXT("Exit to Menu"), DangerRedAccent, 14, FVector2D(280.f, 44.f));
 
 		if (UVerticalBoxSlot* S1 = MainButtonsBox->AddChildToVerticalBox(ResumeButton))   S1->SetPadding(FMargin(0.f, 0.f, 0.f, 12.f));
 		if (UVerticalBoxSlot* S2 = MainButtonsBox->AddChildToVerticalBox(SettingsButton)) S2->SetPadding(FMargin(0.f, 0.f, 0.f, 12.f));
+		if (UVerticalBoxSlot* S3 = MainButtonsBox->AddChildToVerticalBox(TutorialButton)) S3->SetPadding(FMargin(0.f, 0.f, 0.f, 12.f));
 		MainButtonsBox->AddChildToVerticalBox(ExitToMenuButton);
 
 		if (UOverlaySlot* MainS = ContentStack->AddChildToOverlay(MainButtonsBox))
@@ -259,6 +262,7 @@ void UPauseMenuWidget::NativeConstruct()
 
 	if (ResumeButton) ResumeButton->OnClicked.AddUniqueDynamic(this, &UPauseMenuWidget::OnResumeClicked);
 	if (SettingsButton) SettingsButton->OnClicked.AddUniqueDynamic(this, &UPauseMenuWidget::OnSettingsClicked);
+	if (TutorialButton) TutorialButton->OnClicked.AddUniqueDynamic(this, &UPauseMenuWidget::OnTutorialClicked);
 	if (ExitToMenuButton) ExitToMenuButton->OnClicked.AddUniqueDynamic(this, &UPauseMenuWidget::OnExitToMenuClicked);
 
 	if (VolumeSlider) VolumeSlider->OnValueChanged.AddUniqueDynamic(this, &UPauseMenuWidget::OnVolumeChanged);
@@ -275,6 +279,7 @@ void UPauseMenuWidget::ResetToMainView()
 	if (MainButtonsBox) MainButtonsBox->SetVisibility(ESlateVisibility::Visible);
 	if (SettingsBox) SettingsBox->SetVisibility(ESlateVisibility::Collapsed);
 	if (ConfirmOverlay) ConfirmOverlay->SetVisibility(ESlateVisibility::Collapsed);
+	if (TutorialOverlay) TutorialOverlay->SetVisibility(ESlateVisibility::Collapsed);
 	if (SettingsStatusText) SettingsStatusText->SetText(FText::GetEmpty());
 }
 
@@ -287,6 +292,35 @@ void UPauseMenuWidget::OnSettingsClicked()
 {
 	if (MainButtonsBox) MainButtonsBox->SetVisibility(ESlateVisibility::Collapsed);
 	if (SettingsBox) SettingsBox->SetVisibility(ESlateVisibility::Visible);
+}
+
+void UPauseMenuWidget::OnTutorialClicked()
+{
+	if (MainButtonsBox) MainButtonsBox->SetVisibility(ESlateVisibility::Collapsed);
+
+	if (TutorialOverlay == nullptr)
+	{
+		if (APlayerController* PC = GetOwningPlayer())
+		{
+			TutorialOverlay = CreateWidget<UTutorialWidget>(PC);
+			if (TutorialOverlay != nullptr)
+			{
+				TutorialOverlay->HoverSound = HoverSound;
+				TutorialOverlay->OnBackRequested.AddUniqueDynamic(this, &UPauseMenuWidget::OnTutorialBackClicked);
+				TutorialOverlay->AddToViewport(60);
+			}
+		}
+	}
+
+	if (TutorialOverlay != nullptr)
+	{
+		TutorialOverlay->SetVisibility(ESlateVisibility::Visible);
+	}
+}
+
+void UPauseMenuWidget::OnTutorialBackClicked()
+{
+	ResetToMainView();
 }
 
 void UPauseMenuWidget::OnSettingsBackClicked()

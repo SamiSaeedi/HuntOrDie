@@ -3,10 +3,13 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "Domain/Team/TeamTypes.h"
+#include "HuntOrDieCharacter.h"
 #include "SausageDeliveryHUDWidget.generated.h"
 
 class AHuntOrDieGameState;
 class AHuntOrDiePlayerState;
+class UBorder;
+class UPlayerAttribute;
 class UTextBlock;
 
 /**
@@ -37,12 +40,58 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Score")
 	int32 GetTeamBScore() const;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DamageFlash", meta = (ClampMin = "0.1", ClampMax = "1.0"))
+	float MaxDamageFlashOpacity = 0.35f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DamageFlash", meta = (ClampMin = "0.05"))
+	float DamageFlashFadeDuration = 0.75f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DrinkFeedback", meta = (ClampMin = "0.1", ClampMax = "1.0"))
+	float MaxHealFlashOpacity = 0.32f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DrinkFeedback", meta = (ClampMin = "0.05"))
+	float HealFlashFadeDuration = 0.75f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DrinkFeedback", meta = (ClampMin = "0.2"))
+	float DrinkToastDuration = 1.75f;
+
 protected:
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> ScoreSummaryText;
 
 	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> MatchTimerText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> OwnTeamNameText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> OwnTeamScoreText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> EnemyTeamNameText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> EnemyTeamScoreText;
+
+	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> MatchAnnouncementText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UBorder> DamageFlashBorder;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UBorder> HealFlashBorder;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> DrinkToastText;
+
+	float DamageFlashAlpha = 0.f;
+	float HealFlashAlpha = 0.f;
+	float DrinkToastElapsed = -1.f;
+	TWeakObjectPtr<UPlayerAttribute> BoundAttribute;
+	TWeakObjectPtr<AHuntOrDieCharacter> BoundCharacter;
+	TWeakObjectPtr<APawn> BoundPawn;
 
 	FTimerHandle AnnouncementHideTimerHandle;
 	FString LastAnnouncementDisplayed;
@@ -62,8 +111,16 @@ protected:
 	UFUNCTION()
 	void HandleMatchStateChanged();
 
+	UFUNCTION()
+	void HandleLocalDamageTaken(float DamageAmount);
+
+	UFUNCTION()
+	void HandleLocalDrinkFeedback(EDrinkFeedbackType DrinkType, float Amount);
+
 	void TryBindStateSources();
+	void TryBindLocalAttribute();
 	void RefreshScoreDisplay();
+	void EnsureFrostedMatchHUD();
 	void EnsureAnnouncementWidget();
 	void HideOvertimeAnnouncement();
 };
